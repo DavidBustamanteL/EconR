@@ -42,31 +42,9 @@ library(EconR)
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #### Dev Tool Testing ####
 devtools::load_all()
-devtools::test(filter = "panel")
+devtools::test(filter = "fere")
 
 devtools::document()
 
