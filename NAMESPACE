@@ -96,4 +96,4 @@ S3method(fitted,econ_multinomial)
 S3method(confint,econ_multinomial)
 
 
-# Panel
+# FE and RE
