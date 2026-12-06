@@ -96,4 +96,17 @@ S3method(fitted,econ_multinomial)
 S3method(confint,econ_multinomial)
 
 
-# FE and RE
+# FE and RE (fere)
+export(econ_fere)
+
+S3method(coef,econ_fere)
+S3method(vcov,econ_fere)
+S3method(nobs,econ_fere)
+S3method(df.residual,econ_fere)
+S3method(fitted,econ_fere)
+S3method(residuals,econ_fere)
+S3method(confint,econ_fere)
+
+importFrom(stats,df.residual)
+importFrom(stats,fitted)
+importFrom(stats,residuals)
