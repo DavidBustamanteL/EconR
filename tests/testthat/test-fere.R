@@ -14343,32 +14343,2721 @@ testthat::test_that(
 )
 
 
-###### 8.37. Unsupported Random-Effects Predictions ####
+###### 8.37. Marginal Random-Effects In-Sample Predictions ####
 
 testthat::test_that(
-    "Unimplemented RE predictions are explicitly rejected",
+    "Marginal RE predictions reproduce stored fitted values",
     {
 
         dat = make_fere_re_data()
 
         fit = econ_fere(
-            y ~ x1 + x2,
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        actual = predict(fit)
+
+        explicit = predict(
+            fit,
+            conditional = FALSE
+        )
+
+        testthat::expect_equal(
+            actual,
+            fitted(fit),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            actual,
+            fit$fitted.marginal,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_identical(
+            actual,
+            explicit
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            actual,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_length(
+            actual,
+            nrow(dat)
+        )
+
+        testthat::expect_identical(
+            names(actual),
+            row.names(dat)
+        )
+    }
+)
+
+###### 8.38. Conditional Random-Effects In-Sample Predictions ####
+
+testthat::test_that(
+    "Conditional RE predictions reproduce stored conditional fitted values",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        marginal = predict(fit)
+
+        conditional = predict(
+            fit,
+            conditional = TRUE
+        )
+
+        random_contribution =
+            fit$random.effects[
+                as.character(dat$firm)
+            ]
+
+        testthat::expect_equal(
+            conditional,
+            fit$fitted.conditional,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(conditional - marginal),
+            unname(random_contribution),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat,
+                conditional = TRUE
+            ),
+            conditional,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_length(
+            conditional,
+            nrow(dat)
+        )
+
+        testthat::expect_identical(
+            names(conditional),
+            row.names(dat)
+        )
+
+        testthat::expect_equal(
+            unname(dat$y - conditional),
+            unname(fit$residuals.conditional),
+            tolerance = 1e-10
+        )
+    }
+)
+
+
+###### 8.39. Independent Random-Effects Prediction Benchmark ####
+
+testthat::test_that(
+    "RE predictions reproduce independent FGLS and EBLUP calculations",
+    {
+
+        dat = make_fere_re_data()
+
+        dat = dat[
+            -c(3L, 15L, 28L, 47L, 81L),
+        ]
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        sigma2_e =
+            fit$variance.components[["idios"]]
+
+        sigma2_u =
+            fit$variance.components[["id"]]
+
+        group_sizes = ave(
+            rep(1, nrow(dat)),
+            dat$firm,
+            FUN = sum
+        )
+
+        theta = 1 - sqrt(
+            sigma2_e /
+                (
+                    sigma2_e +
+                        group_sizes * sigma2_u
+                )
+        )
+
+        transformed = data.frame(
+            y_star = dat$y -
+                theta * ave(dat$y, dat$firm),
+            intercept_star = 1 - theta,
+            x1_star = dat$x1 -
+                theta * ave(dat$x1, dat$firm),
+            x2_star = dat$x2 -
+                theta * ave(dat$x2, dat$firm),
+            z_star = dat$z -
+                theta * ave(dat$z, dat$firm)
+        )
+
+        ref = stats::lm(
+            y_star ~ 0 +
+                intercept_star +
+                x1_star +
+                x2_star +
+                z_star,
+            data = transformed
+        )
+
+        X_original = stats::model.matrix(
+            ~ x1 + x2 + z,
+            data = dat
+        )
+
+        expected_marginal = as.numeric(
+            X_original %*% coef(ref)
+        )
+
+        marginal_residual =
+            dat$y - expected_marginal
+
+        shrinkage =
+            group_sizes * sigma2_u /
+            (
+                sigma2_e +
+                    group_sizes * sigma2_u
+            )
+
+        expected_random =
+            shrinkage *
+            ave(
+                marginal_residual,
+                dat$firm
+            )
+
+        expected_conditional =
+            expected_marginal +
+            expected_random
+
+        testthat::expect_equal(
+            unname(predict(fit)),
+            expected_marginal,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(predict(
+                fit,
+                conditional = TRUE
+            )),
+            expected_conditional,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(predict(
+                fit,
+                newdata = dat
+            )),
+            expected_marginal,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(predict(
+                fit,
+                newdata = dat,
+                conditional = TRUE
+            )),
+            expected_conditional,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(predict(
+                fit,
+                conditional = TRUE
+            ) - predict(fit)),
+            expected_random,
+            tolerance = 1e-8
+        )
+    }
+)
+
+###### 8.40. Marginal Random-Effects Out-of-Sample Predictions ####
+
+testthat::test_that(
+    "RE marginal predictions use the original regression design",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            x1 = c(-1, 0, 1, 2),
+            x2 = c(1, 0, -1, 0),
+            z = c(0.5, -0.5, 1, 0)
+        )
+
+        X = stats::model.matrix(
+            ~ x1 + x2 + z,
+            data = new
+        )
+
+        expected = stats::setNames(
+            as.numeric(X %*% coef(fit)),
+            row.names(new)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_length(
+            actual,
+            nrow(new)
+        )
+
+        testthat::expect_identical(
+            names(actual),
+            row.names(new)
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual))
+        )
+
+        new$firm = c(
+            1L,
+            2L,
+            999L,
+            NA_integer_
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            expected,
+            tolerance = 1e-10
+        )
+    }
+)
+
+
+###### 8.41. Conditional Random-Effects Out-of-Sample Predictions ####
+
+testthat::test_that(
+    "RE conditional predictions include stored group random effects",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 10L, 80L),
+            x1 = c(-1, 0, 1, 2),
+            x2 = c(1, 0, -1, 0),
+            z = c(0.5, -0.5, 1, 0)
+        )
+
+        marginal = predict(
+            fit,
+            newdata = new
+        )
+
+        conditional = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        random_contribution =
+            fit$random.effects[
+                as.character(new$firm)
+            ]
+
+        expected =
+            marginal +
+            unname(random_contribution)
+
+        testthat::expect_equal(
+            conditional,
+            expected,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(conditional - marginal),
+            unname(random_contribution),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_length(
+            conditional,
+            nrow(new)
+        )
+
+        testthat::expect_true(
+            all(is.finite(conditional))
+        )
+    }
+)
+
+
+###### 8.42. Repeated Random-Effect Groups ####
+
+testthat::test_that(
+    "Conditional RE predictions reuse the same effect within groups",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 1L, 2L, 2L),
+            x1 = c(0, 1, 0, 2),
+            x2 = c(1, 0, 1, -1),
+            z = c(0.5, 0.5, 1, 1)
+        )
+
+        marginal = predict(
+            fit,
+            newdata = new
+        )
+
+        conditional = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        difference =
+            conditional - marginal
+
+        testthat::expect_equal(
+            unname(difference[1L]),
+            unname(difference[2L]),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(difference[3L]),
+            unname(difference[4L]),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new[2L, , drop = FALSE],
+                conditional = TRUE
+            ),
+            conditional[2L],
+            tolerance = 1e-10
+        )
+    }
+)
+
+###### 8.43. Previously Unseen Random-Effect Groups ####
+
+testthat::test_that(
+    "Unseen RE groups receive zero effects by default",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 999L, 2L, 1000L),
+            x1 = c(0, 1, 2, 3),
+            x2 = c(1, 0, -1, 0),
+            z = c(0.5, 1, 0.5, 1)
+        )
+
+        marginal = predict(
+            fit,
+            newdata = new
+        )
+
+        conditional = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        explicit_zero = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE,
+            new_levels = "zero"
+        )
+
+        testthat::expect_identical(
+            conditional,
+            explicit_zero
+        )
+
+        testthat::expect_equal(
+            conditional[c(2L, 4L)],
+            marginal[c(2L, 4L)],
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(
+                conditional[c(1L, 3L)] -
+                    marginal[c(1L, 3L)]
+            ),
+            unname(
+                fit$random.effects[c("1", "2")]
+            ),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_true(
+            all(is.finite(conditional))
+        )
+    }
+)
+
+
+###### 8.44. Alternative Unseen Random-Effect Policies ####
+
+testthat::test_that(
+    "Conditional RE predictions support alternative unseen-group policies",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 999L, 2L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1),
+            z = c(0.5, 1, 0.5)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE,
+            new_levels = "na"
+        )
+
+        default = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        testthat::expect_true(
+            is.na(actual[2L])
+        )
+
+        testthat::expect_equal(
+            actual[c(1L, 3L)],
+            default[c(1L, 3L)],
+            tolerance = 1e-10
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE,
+                new_levels = "error"
+            ),
+            "previously unseen random-effect levels"
+        )
+
+        testthat::expect_no_error(
+            predict(
+                fit,
+                newdata = new,
+                conditional = FALSE,
+                new_levels = "error"
+            )
+        )
+    }
+)
+
+
+###### 8.45. Missing Group Identifiers Versus Unseen Groups ####
+
+testthat::test_that(
+    "RE predictions distinguish missing and unseen group identifiers",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, NA_integer_, 999L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1),
+            z = c(0.5, 1, 0.5)
+        )
+
+        marginal = predict(
+            fit,
+            newdata = new
+        )
+
+        conditional = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        testthat::expect_true(
+            all(is.finite(marginal))
+        )
+
+        testthat::expect_true(
+            is.finite(conditional[1L])
+        )
+
+        testthat::expect_true(
+            is.na(conditional[2L])
+        )
+
+        testthat::expect_equal(
+            conditional[3L],
+            marginal[3L],
+            tolerance = 1e-10
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE,
+                na.action = stats::na.fail
+            ),
+            "Missing or non-finite"
+        )
+
+        testthat::expect_no_error(
+            predict(
+                fit,
+                newdata = new,
+                conditional = FALSE,
+                na.action = stats::na.fail
+            )
+        )
+    }
+)
+
+
+###### 8.46. Conditional Predictions Without Grouping Columns ####
+
+testthat::test_that(
+    "Only conditional RE predictions require grouping columns",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1),
+            z = c(0.5, 1, 0.5)
+        )
+
+        testthat::expect_true(
+            all(is.finite(
+                predict(
+                    fit,
+                    newdata = new
+                )
+            ))
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            "missing grouping variables"
+        )
+
+        new$firm = list(
+            1L,
+            2L,
+            3L
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            "Invalid prediction grouping variable"
+        )
+
+        testthat::expect_no_error(
+            predict(
+                fit,
+                newdata = new
+            )
+        )
+    }
+)
+
+###### 8.47. Random-Effects Grouping Identifier Types ####
+
+testthat::test_that(
+    "Conditional RE predictions match group labels independently of factor order",
+    {
+
+        dat = make_fere_re_data()
+
+        dat$firm_label = paste0(
+            "Firm_",
+            dat$firm
+        )
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm_label",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm_label = c(
+                "Firm_1",
+                "Firm_2",
+                "Firm_3",
+                "Unknown"
+            ),
+            x1 = c(0, 1, 2, 3),
+            x2 = c(1, 0, -1, 0),
+            z = c(0.5, 1, 0.5, 1)
+        )
+
+        expected = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        new$firm_label = factor(
+            new$firm_label,
+            levels = c(
+                "Unknown",
+                rev(unique(dat$firm_label))
+            )
+        )
+
+        actual = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual))
+        )
+
+        marginal = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual[4L],
+            marginal[4L],
+            tolerance = 1e-10
+        )
+    }
+)
+
+
+###### 8.48. Random-Effects Panel Prediction Metadata ####
+
+testthat::test_that(
+    "RE prediction does not require unused panel time variables",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            time = "year",
+            panel_id = "firm",
+            estimator = "re"
+        )
+
+        new = dat[
+            c(1L, 10L, 20L),
+            c("firm", "x1", "x2", "z")
+        ]
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            fit$fitted.marginal[
+                c(1L, 10L, 20L)
+            ],
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            fit$fitted.conditional[
+                c(1L, 10L, 20L)
+            ],
+            tolerance = 1e-8
+        )
+    }
+)
+
+###### 8.49. Predictions With Zero Random-Effect Variance ####
+
+testthat::test_that(
+    "RE predictions reduce to pooled OLS when random variance is zero",
+    {
+
+        dat = expand.grid(
+            year = seq_len(6L),
+            firm = seq_len(30L)
+        )
+
+        dat$x1 = rep(
+            c(-2, -1, 0, 0, 1, 2),
+            times = 30L
+        )
+
+        dat$z =
+            dat$firm / 30
+
+        epsilon = rep(
+            c(1, -2, 1, 1, -2, 1),
+            times = 30L
+        )
+
+        dat$y =
+            1 +
+            0.8 * dat$x1 +
+            0.6 * dat$z +
+            epsilon
+
+        fit = econ_fere(
+            y ~ x1 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        ref = stats::lm(
+            y ~ x1 + z,
+            data = dat
+        )
+
+        new = data.frame(
+            firm = c(1L, 10L, 999L),
+            x1 = c(-1, 0, 1),
+            z = c(0.2, 0.5, 1.5)
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            fit$variance.components[["id"]],
+            0
+        )
+
+        testthat::expect_true(
+            all(fit$random.effects == 0)
+        )
+
+        testthat::expect_equal(
+            predict(fit),
+            fitted(ref),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                conditional = TRUE
+            ),
+            fitted(ref),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            expected,
+            tolerance = 1e-8
+        )
+    }
+)
+
+###### 8.50. Random-Effects Predictions With Collinear Regressors ####
+
+testthat::test_that(
+    "RE predictions enforce the original collinearity relationships",
+    {
+
+        dat = make_fere_re_data()
+
+        dat$x_duplicate =
+            2 * dat$x1
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z + x_duplicate,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        ref = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L),
+            x1 = c(1, 1, 2),
+            x2 = c(0, 0, 1),
+            z = c(0.5, 1, 0.5),
+            x_duplicate = c(2, 3, 4)
+        )
+
+        testthat::expect_true(
+            is.na(coef(fit)[["x_duplicate"]])
+        )
+
+        for (conditional in c(FALSE, TRUE)) {
+
+            actual = predict(
+                fit,
+                newdata = new,
+                conditional = conditional
+            )
+
+            expected = predict(
+                ref,
+                newdata = new[c(1L, 3L), ],
+                conditional = conditional
+            )
+
+            testthat::expect_equal(
+                actual[c(1L, 3L)],
+                expected,
+                tolerance = 1e-8
+            )
+
+            testthat::expect_true(
+                is.na(actual[2L])
+            )
+
+            testthat::expect_error(
+                predict(
+                    fit,
+                    newdata = new,
+                    conditional = conditional,
+                    nonestimable = "error"
+                ),
+                "not estimable"
+            )
+
+            testthat::expect_equal(
+                predict(
+                    fit,
+                    newdata = dat,
+                    conditional = conditional
+                ),
+                predict(
+                    fit,
+                    conditional = conditional
+                ),
+                tolerance = 1e-8
+            )
+        }
+    }
+)
+
+
+###### 8.51. Random-Effects Prediction With Intercept Collinearity ####
+
+testthat::test_that(
+    "RE prediction identifies restrictions involving the intercept",
+    {
+
+        dat = make_fere_re_data()
+
+        dat$constant =
+            rep(2, nrow(dat))
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z + constant,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1),
+            z = c(0.5, 1, 0.5),
+            constant = c(2, 3, 2)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_true(
+            is.na(coef(fit)[["constant"]])
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual[c(1L, 3L)]))
+        )
+
+        testthat::expect_true(
+            is.na(actual[2L])
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                nonestimable = "error"
+            ),
+            "not estimable"
+        )
+    }
+)
+
+
+###### 8.52. Random-Effects Prediction With Group-Invariant Regressors ####
+
+testthat::test_that(
+    "RE predictions permit new values of identifiable group-invariant regressors",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 1L),
+            x1 = c(1, 1),
+            x2 = c(0, 0),
+            z = c(0.5, 1.5)
+        )
+
+        marginal = predict(
+            fit,
+            newdata = new
+        )
+
+        conditional = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        testthat::expect_true(
+            is.finite(coef(fit)[["z"]])
+        )
+
+        testthat::expect_equal(
+            unname(diff(marginal)),
+            unname(coef(fit)[["z"]]),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(diff(conditional)),
+            unname(coef(fit)[["z"]]),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_true(
+            all(is.finite(conditional))
+        )
+    }
+)
+
+###### 8.53. Random-Effects Factor and Interaction Predictions ####
+
+testthat::test_that(
+    "RE predictions preserve factor and interaction coding",
+    {
+
+        dat = make_fere_re_data()
+
+        dat$category = factor(
+            rep(
+                c("A", "B", "C"),
+                length.out = nrow(dat)
+            )
+        )
+
+        fit = econ_fere(
+            y ~ x1 * category + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L, 4L),
+            x1 = c(-1, 0, 1, 2),
+            x2 = c(1, 0, -1, 0),
+            z = c(0.5, 1, 0.5, 1),
+            category = factor(
+                c("A", "C", "B", "A"),
+                levels = c("C", "B", "A")
+            )
+        )
+
+        reference_data = new
+
+        reference_data$category = factor(
+            reference_data$category,
+            levels = levels(dat$category)
+        )
+
+        X = stats::model.matrix(
+            ~ x1 * category + x2 + z,
+            data = reference_data
+        )
+
+        X = X[
+            ,
+            names(coef(fit)),
+            drop = FALSE
+        ]
+
+        expected_marginal = stats::setNames(
+            as.numeric(X %*% coef(fit)),
+            row.names(new)
+        )
+
+        expected_conditional =
+            expected_marginal +
+            unname(
+                fit$random.effects[
+                    as.character(new$firm)
+                ]
+            )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            expected_marginal,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            expected_conditional,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            fitted(fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat,
+                conditional = TRUE
+            ),
+            fit$fitted.conditional,
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.54. Random-Effects Polynomial Predictions ####
+
+testthat::test_that(
+    "RE predictions preserve training-dependent polynomial bases",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ poly(x1, 2) +
+                I(x2^2) +
+                z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L),
+            x1 = c(-0.2, 0.4, 1.5),
+            x2 = c(0.1, -0.4, 0.7),
+            z = c(0.5, 1, 0.5)
+        )
+
+        basis = stats::poly(
+            dat$x1,
+            degree = 2
+        )
+
+        basis_new = stats::predict(
+            basis,
+            newdata = new$x1
+        )
+
+        X = cbind(
+            1,
+            basis_new,
+            new$x2^2,
+            new$z
+        )
+
+        expected_marginal = stats::setNames(
+            as.numeric(X %*% coef(fit)),
+            row.names(new)
+        )
+
+        expected_conditional =
+            expected_marginal +
+            unname(
+                fit$random.effects[
+                    as.character(new$firm)
+                ]
+            )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            expected_marginal,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            expected_conditional,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new[2L, , drop = FALSE]
+            ),
+            expected_marginal[2L],
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new[2L, , drop = FALSE],
+                conditional = TRUE
+            ),
+            expected_conditional[2L],
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.55. Random-Effects Standardized Predictor Predictions ####
+
+testthat::test_that(
+    "RE predictions reuse training centering and scaling",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ scale(x1) + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L),
+            x1 = c(10, 11, 12),
+            x2 = c(1, 0, -1),
+            z = c(0.5, 1, 0.5)
+        )
+
+        standardized =
+            (new$x1 - mean(dat$x1)) /
+            stats::sd(dat$x1)
+
+        X = cbind(
+            1,
+            standardized,
+            new$x2,
+            new$z
+        )
+
+        expected = stats::setNames(
+            as.numeric(X %*% coef(fit)),
+            row.names(new)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new[1L, , drop = FALSE]
+            ),
+            actual[1L],
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            fitted(fit),
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.56. Unknown Ordinary RE Regression Factor Levels ####
+
+testthat::test_that(
+    "RE predictions reject unknown ordinary regression factor levels",
+    {
+
+        dat = make_fere_re_data()
+
+        dat$category = factor(
+            rep(
+                c("A", "B"),
+                length.out = nrow(dat)
+            )
+        )
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z + category,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = 1L,
+            x1 = 1,
+            x2 = 0,
+            z = 0.5,
+            category = "C"
+        )
+
+        for (conditional in c(FALSE, TRUE)) {
+
+            testthat::expect_error(
+                predict(
+                    fit,
+                    newdata = new,
+                    conditional = conditional
+                ),
+                "new level"
+            )
+        }
+    }
+)
+
+###### 8.57. Random-Effects Predictions With Offsets ####
+
+testthat::test_that(
+    "RE marginal and conditional predictions include formula offsets",
+    {
+
+        dat = make_fere_re_data()
+
+        dat$offset_value =
+            0.25 * dat$x2
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z +
+                offset(offset_value),
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 999L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1),
+            z = c(0.5, 1, 0.5),
+            offset_value = c(0.2, 0.5, 1)
+        )
+
+        X = stats::model.matrix(
+            ~ x1 + x2 + z,
+            data = new
+        )
+
+        expected_marginal = stats::setNames(
+            as.numeric(X %*% coef(fit)) +
+                new$offset_value,
+            row.names(new)
+        )
+
+        expected_conditional =
+            expected_marginal +
+            c(
+                unname(
+                    fit$random.effects[c("1", "2")]
+                ),
+                0
+            )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            expected_marginal,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            expected_conditional,
+            tolerance = 1e-8
+        )
+
+        shifted = new
+
+        shifted$offset_value =
+            shifted$offset_value + 2
+
+        for (conditional in c(FALSE, TRUE)) {
+
+            testthat::expect_equal(
+                predict(
+                    fit,
+                    newdata = shifted,
+                    conditional = conditional
+                ),
+                predict(
+                    fit,
+                    newdata = new,
+                    conditional = conditional
+                ) + 2,
+                tolerance = 1e-10
+            )
+
+            testthat::expect_equal(
+                predict(
+                    fit,
+                    newdata = dat,
+                    conditional = conditional
+                ),
+                predict(
+                    fit,
+                    conditional = conditional
+                ),
+                tolerance = 1e-8
+            )
+        }
+    }
+)
+
+
+###### 8.58. Random-Effects Predictions Without Intercept ####
+
+testthat::test_that(
+    "RE predictions support no-intercept formulas",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ 0 + x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 999L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1),
+            z = c(0.5, 1, 0.5)
+        )
+
+        X = stats::model.matrix(
+            ~ 0 + x1 + x2 + z,
+            data = new
+        )
+
+        expected_marginal = stats::setNames(
+            as.numeric(X %*% coef(fit)),
+            row.names(new)
+        )
+
+        expected_conditional =
+            expected_marginal +
+            c(
+                unname(
+                    fit$random.effects[c("1", "2")]
+                ),
+                0
+            )
+
+        testthat::expect_false(
+            "(Intercept)" %in%
+                names(coef(fit))
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            expected_marginal,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            expected_conditional,
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.59. Intercept-Only Random-Effects Predictions ####
+
+testthat::test_that(
+    "Intercept-only RE models support marginal and conditional predictions",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ 1,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 999L)
+        )
+
+        expected_marginal = stats::setNames(
+            rep(
+                unname(coef(fit)[["(Intercept)"]]),
+                nrow(new)
+            ),
+            row.names(new)
+        )
+
+        expected_conditional =
+            expected_marginal +
+            c(
+                unname(
+                    fit$random.effects[c("1", "2")]
+                ),
+                0
+            )
+
+        testthat::expect_length(
+            coef(fit),
+            1L
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            expected_marginal,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            expected_conditional,
+            tolerance = 1e-10
+        )
+
+        without_groups = data.frame(
+            unused = seq_len(3L)
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = without_groups
+            ),
+            expected_marginal,
+            tolerance = 1e-10
+        )
+    }
+)
+
+###### 8.60. Missing Random-Effects Prediction Observations ####
+
+testthat::test_that(
+    "RE prediction preserves incomplete observation positions",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(
+                1L,
+                2L,
+                NA_integer_,
+                999L,
+                5L
+            ),
+            x1 = c(0, NA, 1, 2, Inf),
+            x2 = c(1, 0, 1, 0, 2),
+            z = c(0.5, 1, 0.5, 1, 0.5)
+        )
+
+        row.names(new) = paste0(
+            "Observation_",
+            seq_len(nrow(new))
+        )
+
+        marginal = predict(
+            fit,
+            newdata = new
+        )
+
+        conditional = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        testthat::expect_length(
+            marginal,
+            nrow(new)
+        )
+
+        testthat::expect_length(
+            conditional,
+            nrow(new)
+        )
+
+        testthat::expect_identical(
+            names(marginal),
+            row.names(new)
+        )
+
+        testthat::expect_identical(
+            names(conditional),
+            row.names(new)
+        )
+
+        testthat::expect_true(
+            all(is.finite(
+                marginal[c(1L, 3L, 4L)]
+            ))
+        )
+
+        testthat::expect_true(
+            all(is.na(
+                marginal[c(2L, 5L)]
+            ))
+        )
+
+        testthat::expect_true(
+            all(is.finite(
+                conditional[c(1L, 4L)]
+            ))
+        )
+
+        testthat::expect_true(
+            all(is.na(
+                conditional[c(2L, 3L, 5L)]
+            ))
+        )
+
+        testthat::expect_equal(
+            conditional[4L],
+            marginal[4L],
+            tolerance = 1e-10
+        )
+
+        for (conditional in c(FALSE, TRUE)) {
+
+            testthat::expect_error(
+                predict(
+                    fit,
+                    newdata = new,
+                    conditional = conditional,
+                    na.action = stats::na.fail
+                ),
+                "Missing or non-finite"
+            )
+        }
+    }
+)
+
+
+###### 8.61. Random-Effects Estimation Subsets and Missing Data ####
+
+testthat::test_that(
+    "RE predictions preserve estimation-sample alignment",
+    {
+
+        dat = make_fere_re_data()
+
+        dat$x1[c(7L, 25L)] =
+            NA_real_
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re",
+            subset = year >= 2021
+        )
+
+        expected_used = which(
+            dat$year >= 2021 &
+                complete.cases(
+                    dat[, c("y", "x1", "x2", "z")]
+                )
+        )
+
+        testthat::expect_identical(
+            fit$used,
+            expected_used
+        )
+
+        for (conditional in c(FALSE, TRUE)) {
+
+            actual = predict(
+                fit,
+                newdata = dat,
+                conditional = conditional
+            )
+
+            in_sample = predict(
+                fit,
+                conditional = conditional
+            )
+
+            testthat::expect_equal(
+                actual[expected_used],
+                in_sample,
+                tolerance = 1e-8
+            )
+
+            testthat::expect_length(
+                in_sample,
+                length(expected_used)
+            )
+
+            testthat::expect_length(
+                actual,
+                nrow(dat)
+            )
+
+            testthat::expect_true(
+                all(is.na(
+                    actual[c(7L, 25L)]
+                ))
+            )
+
+            testthat::expect_identical(
+                names(actual),
+                row.names(dat)
+            )
+        }
+    }
+)
+
+
+###### 8.62. Missing Random-Effects Prediction Offsets ####
+
+testthat::test_that(
+    "Missing offsets invalidate only corresponding RE prediction rows",
+    {
+
+        dat = make_fere_re_data()
+
+        dat$offset_value =
+            0.25 * dat$x2
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z +
+                offset(offset_value),
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = dat[
+            c(1L, 2L, 3L),
+        ]
+
+        new$offset_value[2L] =
+            NA_real_
+
+        for (conditional in c(FALSE, TRUE)) {
+
+            actual = predict(
+                fit,
+                newdata = new,
+                conditional = conditional
+            )
+
+            testthat::expect_true(
+                all(is.finite(actual[c(1L, 3L)]))
+            )
+
+            testthat::expect_true(
+                is.na(actual[2L])
+            )
+
+            testthat::expect_error(
+                predict(
+                    fit,
+                    newdata = new,
+                    conditional = conditional,
+                    na.action = stats::na.fail
+                ),
+                "Missing or non-finite"
+            )
+        }
+    }
+)
+
+###### 8.63. Random-Effect Groups Excluded During Estimation ####
+
+testthat::test_that(
+    "Groups excluded during RE estimation are treated as unseen",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re",
+            subset = firm <= 60L
+        )
+
+        new = dat[
+            match(
+                c(1L, 60L, 61L, 80L),
+                dat$firm
+            ),
+        ]
+
+        marginal = predict(
+            fit,
+            newdata = new
+        )
+
+        conditional = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        testthat::expect_false(
+            "61" %in% names(fit$random.effects)
+        )
+
+        testthat::expect_false(
+            "80" %in% names(fit$random.effects)
+        )
+
+        testthat::expect_equal(
+            conditional[3:4],
+            marginal[3:4],
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(
+                conditional[1:2] -
+                    marginal[1:2]
+            ),
+            unname(
+                fit$random.effects[c("1", "60")]
+            ),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE,
+                new_levels = "error"
+            ),
+            "previously unseen random-effect levels"
+        )
+    }
+)
+
+###### 8.64. Random-Effects Prediction Does Not Update Random Effects ####
+
+testthat::test_that(
+    "New outcomes do not update stored RE predictions",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        original_effects =
+            fit$random.effects
+
+        original_variances =
+            fit$variance.components
+
+        new = dat[
+            c(1L, 2L, 10L, 15L),
+        ]
+
+        expected = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        new$y =
+            new$y + 10000
+
+        actual = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-10
+        )
+
+        new$y = NULL
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new,
+                conditional = TRUE
+            ),
+            expected,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_identical(
+            fit$random.effects,
+            original_effects
+        )
+
+        testthat::expect_identical(
+            fit$variance.components,
+            original_variances
+        )
+    }
+)
+
+###### 8.65. Fast Random-Effects Prediction Pathway ####
+
+testthat::test_that(
+    "Full-rank RE predictions avoid dense row-space reconstruction",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = dat[
+            c(1L, 15L, 25L),
+        ]
+
+        prepared = .econ_fere_prediction_frame(
+            object = fit,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            fit$rank,
+            ncol(fit$x)
+        )
+
+        actual = .econ_fere_re_estimability(
+            object = fit,
+            X = prepared$X,
+            max_cells = 1L
+        )
+
+        testthat::expect_identical(
+            actual,
+            rep(TRUE, nrow(new))
+        )
+
+        testthat::expect_true(
+            all(is.finite(
+                predict(
+                    fit,
+                    newdata = new
+                )
+            ))
+        )
+    }
+)
+
+
+###### 8.66. Random-Effects Prediction Allocation Limit ####
+
+testthat::test_that(
+    "Rank-deficient RE prediction protects against excessive allocations",
+    {
+
+        dat = make_fere_re_data()
+
+        dat$x_duplicate =
+            2 * dat$x1
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z + x_duplicate,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = dat[
+            c(1L, 15L, 25L),
+        ]
+
+        prepared = .econ_fere_prediction_frame(
+            object = fit,
+            newdata = new
+        )
+
+        testthat::expect_true(
+            fit$rank < ncol(fit$x)
+        )
+
+        testthat::expect_error(
+            .econ_fere_re_estimability(
+                object = fit,
+                X = prepared$X,
+                max_cells = 1L
+            ),
+            "dense matrix size limit"
+        )
+
+        testthat::expect_identical(
+            .econ_fere_re_estimability(
+                object = fit,
+                X = prepared$X
+            ),
+            rep(TRUE, nrow(new))
+        )
+
+        testthat::expect_identical(
+            .econ_fere_re_estimability(
+                object = fit,
+                X = prepared$X[
+                    integer(0),
+                    ,
+                    drop = FALSE
+                ]
+            ),
+            logical(0)
+        )
+    }
+)
+
+###### 8.67. Random-Effects Prediction Covariance Independence ####
+
+testthat::test_that(
+    "RE marginal and conditional predictions are independent of covariance selection",
+    {
+
+        dat = make_fere_re_data()
+
+        covariance_types = c(
+            "classical",
+            "HC0",
+            "HC1",
+            "HC2",
+            "HC3",
+            "HC4",
+            "HC4m",
+            "HC5",
+            "CR0",
+            "CR1",
+            "CR1p",
+            "CR1S",
+            "CR2",
+            "CR3",
+            "stata"
+        )
+
+        cluster_types = c(
+            "CR0",
+            "CR1",
+            "CR1p",
+            "CR1S",
+            "CR2",
+            "CR3",
+            "stata"
+        )
+
+        ref = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 999L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1),
+            z = c(0.5, 1, 0.5)
+        )
+
+        expected_marginal = predict(
+            ref,
+            newdata = new
+        )
+
+        expected_conditional = predict(
+            ref,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        for (type in covariance_types) {
+
+            if (type %in% cluster_types) {
+
+                fit = econ_fere(
+                    y ~ x1 + x2 + z,
+                    data = dat,
+                    effects = "firm",
+                    estimator = "re",
+                    vcov = type,
+                    cluster = firm
+                )
+
+            } else {
+
+                fit = econ_fere(
+                    y ~ x1 + x2 + z,
+                    data = dat,
+                    effects = "firm",
+                    estimator = "re",
+                    vcov = type
+                )
+            }
+
+            testthat::expect_equal(
+                predict(fit),
+                predict(ref),
+                tolerance = 1e-10
+            )
+
+            testthat::expect_equal(
+                predict(
+                    fit,
+                    conditional = TRUE
+                ),
+                predict(
+                    ref,
+                    conditional = TRUE
+                ),
+                tolerance = 1e-10
+            )
+
+            testthat::expect_equal(
+                predict(
+                    fit,
+                    newdata = new
+                ),
+                expected_marginal,
+                tolerance = 1e-10
+            )
+
+            testthat::expect_equal(
+                predict(
+                    fit,
+                    newdata = new,
+                    conditional = TRUE
+                ),
+                expected_conditional,
+                tolerance = 1e-10
+            )
+
+            testthat::expect_equal(
+                coef(fit),
+                coef(ref),
+                tolerance = 1e-10
+            )
+
+            testthat::expect_equal(
+                fit$random.effects,
+                ref$random.effects,
+                tolerance = 1e-10
+            )
+
+            testthat::expect_equal(
+                fit$variance.components,
+                ref$variance.components,
+                tolerance = 1e-10
+            )
+        }
+    }
+)
+
+###### 8.68. Invalid Random-Effects Prediction Data ####
+
+testthat::test_that(
+    "RE prediction validates supplied data",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
             data = dat,
             effects = "firm",
             estimator = "re"
         )
 
         testthat::expect_error(
-            predict(fit),
-            "not yet implemented for estimator = 're'"
+            predict(
+                fit,
+                newdata = matrix(
+                    1,
+                    nrow = 3L,
+                    ncol = 3L
+                )
+            ),
+            "must be a data frame"
         )
 
         testthat::expect_error(
             predict(
                 fit,
-                newdata = dat
+                newdata = data.frame(
+                    x1 = 1,
+                    x2 = 0
+                )
+            )
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                type = "terms"
             ),
-            "not yet implemented for estimator = 're'"
+            "only type = 'response'"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                na.action = stats::na.omit
+            ),
+            "na.pass and na.fail"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                nonestimable = "ignore"
+            ),
+            "arg"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                new_levels = "ignore"
+            ),
+            "arg"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                se.fit = TRUE
+            ),
+            "Additional prediction arguments"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                interval = "confidence"
+            ),
+            "Additional prediction arguments"
+        )
+    }
+)
+
+
+###### 8.69. Invalid Conditional Prediction Options ####
+
+testthat::test_that(
+    "FE and RE predictions validate conditional options",
+    {
+
+        dat = make_fere_re_data()
+
+        fit_re = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        fit_fe = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            estimator = "fe"
+        )
+
+        for (conditional in list(
+            NA,
+            NULL,
+            1,
+            0,
+            "TRUE",
+            c(TRUE, FALSE)
+        )) {
+
+            testthat::expect_error(
+                predict(
+                    fit_re,
+                    conditional = conditional
+                ),
+                "conditional"
+            )
+        }
+
+        testthat::expect_error(
+            predict(
+                fit_fe,
+                conditional = TRUE
+            ),
+            "only for random-effects predictions"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit_fe,
+                new_levels = "zero"
+            ),
+            "arg"
+        )
+
+        testthat::expect_equal(
+            predict(fit_fe),
+            predict(
+                fit_fe,
+                conditional = FALSE
+            ),
+            tolerance = 1e-10
+        )
+    }
+)
+
+
+###### 8.70. Empty Random-Effects Prediction Data ####
+
+testthat::test_that(
+    "RE prediction supports zero-row prediction datasets",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = dat[
+            integer(0),
+            ,
+            drop = FALSE
+        ]
+
+        for (conditional in c(FALSE, TRUE)) {
+
+            actual = predict(
+                fit,
+                newdata = new,
+                conditional = conditional
+            )
+
+            testthat::expect_type(
+                actual,
+                "double"
+            )
+
+            testthat::expect_length(
+                actual,
+                0L
+            )
+        }
+    }
+)
+
+
+###### 8.71. All Invalid Random-Effects Prediction Observations ####
+
+testthat::test_that(
+    "RE prediction returns aligned NA values when no rows are valid",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2 + z,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(
+                999L,
+                NA_integer_,
+                1000L
+            ),
+            x1 = c(0, 1, NA),
+            x2 = c(1, 0, 2),
+            z = c(0.5, 1, 0.5)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new,
+            conditional = TRUE,
+            new_levels = "na"
+        )
+
+        testthat::expect_length(
+            actual,
+            nrow(new)
+        )
+
+        testthat::expect_true(
+            all(is.na(actual))
+        )
+
+        testthat::expect_identical(
+            names(actual),
+            row.names(new)
+        )
+
+        new$x1 =
+            rep(NA_real_, nrow(new))
+
+        marginal = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_true(
+            all(is.na(marginal))
+        )
+
+        testthat::expect_length(
+            marginal,
+            nrow(new)
+        )
+    }
+)
+
+###### 8.72. Complete Fixed and Random Effects Prediction Interface ####
+
+testthat::test_that(
+    "FE and RE prediction defaults remain estimator-specific",
+    {
+
+        dat = make_fere_re_data()
+
+        fit_fe = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            estimator = "fe"
+        )
+
+        fit_re = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        new = data.frame(
+            firm = c(1L, 999L),
+            x1 = c(0, 1),
+            x2 = c(1, 0)
+        )
+
+        fe_default = predict(
+            fit_fe,
+            newdata = new
+        )
+
+        re_default = predict(
+            fit_re,
+            newdata = new
+        )
+
+        re_conditional = predict(
+            fit_re,
+            newdata = new,
+            conditional = TRUE
+        )
+
+        testthat::expect_true(
+            is.finite(fe_default[1L])
+        )
+
+        testthat::expect_true(
+            is.na(fe_default[2L])
+        )
+
+        testthat::expect_true(
+            all(is.finite(re_default))
+        )
+
+        testthat::expect_true(
+            all(is.finite(re_conditional))
+        )
+
+        testthat::expect_equal(
+            re_conditional[2L],
+            re_default[2L],
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit_fe,
+                newdata = new,
+                new_levels = "na"
+            ),
+            fe_default,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit_re,
+                newdata = new,
+                conditional = TRUE,
+                new_levels = "zero"
+            ),
+            re_conditional,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            predict(fit_fe),
+            fitted(fit_fe),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            predict(fit_re),
+            fitted(fit_re),
+            tolerance = 1e-10
         )
     }
 )

@@ -650,21 +650,24 @@
 #' 
 #' \strong{Predictions}
 #'
-#' Point predictions for linear fixed-effects models are
-#' available through the standard predict method.
+#' Point predictions for linear fixed-effects and
+#' random-effects models are available through the
+#' standard predict method.
 #'
-#' Predictions include the contributions of estimable
-#' regression slopes, estimated fixed effects, and
-#' formula offsets.
+#' Prediction model matrices preserve the stored model
+#' terms, factor levels, and contrasts, including
+#' training-dependent formula transformations.
+#'
+#' \strong{Fixed-Effects Predictions}
+#'
+#' Fixed-effects predictions include the contributions
+#' of estimable regression slopes, estimated fixed
+#' effects, and formula offsets.
 #'
 #' In-sample predictions correspond to the retained
 #' estimation sample. Out-of-sample predictions can be
 #' calculated for new observations with identified
 #' predictor and fixed-effect combinations.
-#'
-#' Prediction model matrices preserve the stored model
-#' terms, factor levels, and contrasts, including
-#' training-dependent formula transformations.
 #'
 #' Prediction data must contain the variables required
 #' by the regression formula and the specified
@@ -698,6 +701,58 @@
 #' observations may be reported as NA even when the
 #' corresponding stored fitted values are numeric.
 #'
+#' \strong{Random-Effects Predictions}
+#'
+#' Random-effects predictions are marginal by default,
+#' consistent with the fitted-value convention for
+#' random-effects models.
+#'
+#' Marginal predictions include the estimated regression
+#' coefficients and formula offsets, but exclude the
+#' group-specific random-effect contribution.
+#'
+#' Conditional predictions additionally include the
+#' stored empirical best linear unbiased predictions
+#' of group random effects and are requested using
+#' conditional = TRUE.
+#'
+#' Marginal predictions do not require the random-effect
+#' grouping variable unless it also enters the
+#' regression formula.
+#'
+#' Conditional predictions require the random-effect
+#' grouping variable in the prediction data.
+#'
+#' Previously unseen random-effect groups receive a
+#' zero random-effect contribution by default,
+#' corresponding to the assumed population expectation
+#' of the random effects.
+#'
+#' Alternatively, previously unseen random-effect groups
+#' can return NA predictions or produce an explicit error.
+#'
+#' Missing group identifiers are distinguished from
+#' previously unseen nonmissing identifiers.
+#'
+#' Random-effects predictions are calculated using the
+#' original-scale regression design rather than the
+#' quasi-demeaned estimation design.
+#'
+#' Random effects are not re-estimated or updated using
+#' the supplied prediction observations or their
+#' dependent-variable values.
+#'
+#' Random-effects prediction identification is evaluated
+#' using the row space of the original regression design.
+#'
+#' Full-rank random-effects specifications use a fast
+#' prediction pathway. Rank-deficient specifications use
+#' an orthogonal row-space projection with a dense
+#' allocation limit of five million elements for each
+#' checked design matrix.
+#'
+#' \strong{General Prediction Requirements}
+#'
 #' Missing and non-finite predictor values are retained
 #' as NA predictions when the prediction design can
 #' be constructed successfully. Prediction currently
@@ -710,9 +765,8 @@
 #' Point predictions do not depend on the covariance
 #' estimator selected during model estimation.
 #'
-#' Random-effects predictions, prediction standard
-#' errors, and prediction intervals are not currently
-#' implemented.
+#' Prediction standard errors and prediction intervals
+#' are not currently implemented.
 #' 
 #' \strong{Statistical Inference}
 #'
@@ -6839,31 +6893,37 @@ confint.econ_fere = function(
 #'
 #' Calculates predictions from a fitted econ_fere model.
 #' Currently supports point predictions for linear
-#' fixed-effects models.
+#' fixed-effects and random-effects models.
 #'
 #' @param object An object of class "econ_fere".
 #' @param newdata Optional data frame containing predictor
-#'   variables and the required grouping variables.
+#'   variables and any required grouping variables.
 #'   If NULL, predictions are returned for the estimation
 #'   sample.
 #' @param type Prediction type. Currently supports "response".
-#' @param new_levels Action for previously unseen fixed-effect
-#'   levels. Use "na" to return NA or "error" to reject the
-#'   prediction specification.
+#' @param new_levels Action for previously unseen grouping
+#'   levels. For fixed effects, use "na" or "error".
+#'   For conditional random-effects predictions, use
+#'   "zero", "na", or "error". Defaults to "na" for fixed
+#'   effects and "zero" for random effects.
 #' @param nonestimable Action for prediction rows that are
 #'   not identified by the fitted model. Use "na" to return
 #'   NA or "error" to reject the prediction specification.
 #' @param na.action Missing-data handling function.
 #'   Currently supports na.pass and na.fail.
+#' @param conditional Logical. For random-effects models,
+#'   FALSE returns marginal predictions and TRUE includes
+#'   estimated group-specific random effects.
+#'   Fixed-effects predictions always include the estimated
+#'   fixed effects and require conditional = FALSE.
 #' @param ... Additional arguments. Currently unsupported.
 #'
 #' @details
+#' \strong{Fixed-Effects Predictions}
+#'
 #' Fixed-effects predictions include the contribution of
 #' estimable slope coefficients, estimated fixed effects,
 #' and model offsets.
-#'
-#' Prediction design matrices are constructed using the
-#' stored model terms, factor levels, and contrasts.
 #'
 #' Previously unseen fixed-effect levels are not assigned
 #' an arbitrary zero effect.
@@ -6888,13 +6948,56 @@ confint.econ_fere = function(
 #' observations may therefore differ from stored fitted
 #' values when their linear predictions are unidentified.
 #'
-#' Missing and non-finite predictor values are retained
-#' as NA predictions under na.pass. Unknown levels of
-#' ordinary regression factors are subject to standard
-#' model-frame validation.
+#' \strong{Random-Effects Predictions}
 #'
-#' Random-effects predictions, prediction standard errors,
-#' and prediction intervals are not currently implemented.
+#' Marginal random-effects predictions include the
+#' estimated regression coefficients and model offsets,
+#' but exclude group-specific random effects.
+#'
+#' Conditional random-effects predictions additionally
+#' include the stored empirical best linear unbiased
+#' predictions of group random effects.
+#'
+#' Marginal predictions do not require grouping variables
+#' unless those variables also enter the regression formula.
+#'
+#' Conditional predictions require the random-effect
+#' grouping variable in the supplied prediction data.
+#'
+#' Previously unseen random-effect groups receive a zero
+#' random-effect contribution by default. This corresponds
+#' to the assumed population expectation of the random
+#' effects. Alternatively, unseen groups can return NA
+#' predictions or produce an explicit error.
+#'
+#' Missing grouping identifiers are distinguished from
+#' previously unseen nonmissing identifiers.
+#'
+#' Random effects are not re-estimated or updated using
+#' the supplied prediction data.
+#'
+#' Random-effects prediction identification is evaluated
+#' using the row space of the original regression design.
+#' Rank-deficient specifications require a numerical
+#' estimability check.
+#'
+#' \strong{General Prediction Requirements}
+#'
+#' Prediction design matrices are constructed using the
+#' stored model terms, factor levels, and contrasts.
+#'
+#' Missing and non-finite predictor values are retained
+#' as NA predictions under na.pass when the prediction
+#' design can be constructed successfully.
+#'
+#' Unknown levels of ordinary regression factors are
+#' subject to standard model-frame validation.
+#'
+#' Point predictions do not depend on the covariance
+#' estimator selected during model estimation.
+#'
+#' Prediction standard errors and prediction intervals
+#' are not currently implemented.
 #'
 #' @return A named numeric vector of point predictions.
 #'
@@ -6903,9 +7006,10 @@ predict.econ_fere = function(
     object,
     newdata = NULL,
     type = "response",
-    new_levels = c("na", "error"),
+    new_levels = NULL,
     nonestimable = c("na", "error"),
     na.action = stats::na.pass,
+    conditional = FALSE,
     ...
 ) {
 
@@ -6953,23 +7057,78 @@ predict.econ_fere = function(
     }
 
 
-    ###### 8.5.5. Dispatch Linear Fixed-Effects Predictions ####
+    ###### 8.5.5. Validate Conditional Prediction Option ####
+
+    if (!is.logical(conditional) ||
+        length(conditional) != 1L ||
+        is.na(conditional)) {
+
+        stop(
+            "'conditional' must be TRUE or FALSE.",
+            call. = FALSE
+        )
+    }
+
+    nonestimable = match.arg(
+        nonestimable
+    )
+
+
+    ###### 8.5.6. Dispatch Linear Fixed-Effects Predictions ####
 
     if (identical(object$estimator, "fe")) {
+
+        if (conditional) {
+
+            stop(
+                paste0(
+                    "'conditional = TRUE' is supported ",
+                    "only for random-effects predictions."
+                ),
+                call. = FALSE
+            )
+        }
+
+        new_levels = match.arg(
+            new_levels,
+            choices = c("na", "error")
+        )
 
         return(
             .econ_fere_predict_fe(
                 object = object,
                 newdata = newdata,
-                new_levels = match.arg(new_levels),
-                nonestimable = match.arg(nonestimable),
+                new_levels = new_levels,
+                nonestimable = nonestimable,
                 na.action = na.action
             )
         )
     }
 
 
-    ###### 8.5.6. Reject Unimplemented Prediction Methods ####
+    ###### 8.5.7. Dispatch Linear Random-Effects Predictions ####
+
+    if (identical(object$estimator, "re")) {
+
+        new_levels = match.arg(
+            new_levels,
+            choices = c("zero", "na", "error")
+        )
+
+        return(
+            .econ_fere_predict_re(
+                object = object,
+                newdata = newdata,
+                conditional = conditional,
+                new_levels = new_levels,
+                nonestimable = nonestimable,
+                na.action = na.action
+            )
+        )
+    }
+
+
+    ###### 8.5.8. Reject Unimplemented Prediction Methods ####
 
     stop(
         paste0(
@@ -6979,4 +7138,554 @@ predict.econ_fere = function(
         ),
         call. = FALSE
     )
+}
+
+###### 8.6. Random-Effects Prediction Estimability ####
+
+.econ_fere_re_estimability = function(
+    object,
+    X,
+    max_cells = 5e6,
+    tolerance = 1e-8,
+    rank_tolerance = 1e-10
+) {
+
+    ###### 8.6.1. Extract Prediction Dimensions ####
+
+    N_new = nrow(X)
+
+    if (N_new == 0L) {
+
+        return(logical(0))
+    }
+
+    K = ncol(
+        object$x
+    )
+
+    if (ncol(X) != K) {
+
+        stop(
+            "The RE prediction design does not match the fitted model.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.6.2. Identify Positive-Weight Estimation Observations ####
+
+    positive =
+        object$weights > 0
+
+    N = sum(
+        positive
+    )
+
+
+    ###### 8.6.3. Fast Path for Full-Rank Regression Designs ####
+
+    if (object$rank == K) {
+
+        return(
+            rep.int(
+                TRUE,
+                N_new
+            )
+        )
+    }
+
+
+    ###### 8.6.4. Validate Computational Requirements ####
+
+    if (
+        as.double(N) * K > max_cells ||
+        as.double(N_new) * K > max_cells
+    ) {
+
+        stop(
+            paste0(
+                "The random-effects prediction estimability ",
+                "check exceeds its current dense matrix size limit."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.6.5. Extract Original Regression Design ####
+
+    X_original = object$x[
+        positive,
+        ,
+        drop = FALSE
+    ]
+
+
+    ###### 8.6.6. Standardize Regression Design Columns ####
+
+    column_scale = apply(
+        abs(X_original),
+        2L,
+        max
+    )
+
+    column_scale[
+        column_scale == 0
+    ] = 1
+
+    X_original = sweep(
+        X_original,
+        2L,
+        column_scale,
+        "/"
+    )
+
+    X_new = sweep(
+        X,
+        2L,
+        column_scale,
+        "/"
+    )
+
+    if (
+        any(!is.finite(X_original)) ||
+        any(!is.finite(X_new))
+    ) {
+
+        stop(
+            paste0(
+                "The standardized RE prediction design ",
+                "contains non-finite values."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.6.7. Calculate Original Design Row-Space Rank ####
+
+    qr_X = qr(
+        t(X_original),
+        tol = rank_tolerance,
+        LAPACK = FALSE
+    )
+
+    row_rank = qr_X$rank
+
+    if (row_rank != object$rank) {
+
+        stop(
+            paste0(
+                "The reconstructed RE prediction design rank ",
+                "does not match the fitted model rank."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.6.8. Construct Orthogonal Row-Space Basis ####
+
+    Q = qr.Q(
+        qr_X,
+        complete = FALSE
+    )
+
+    Q = Q[
+        ,
+        seq_len(row_rank),
+        drop = FALSE
+    ]
+
+
+    ###### 8.6.9. Normalize Prediction Design Rows ####
+
+    row_scale = apply(
+        abs(X_new),
+        1L,
+        max
+    )
+
+    row_scale[
+        row_scale == 0
+    ] = 1
+
+    X_normalized =
+        X_new / row_scale
+
+
+    ###### 8.6.10. Project Prediction Rows onto Estimation Space ####
+
+    X_projected =
+        (X_normalized %*% Q) %*% t(Q)
+
+    projection_error =
+        X_normalized - X_projected
+
+
+    ###### 8.6.11. Evaluate Prediction Estimability ####
+
+    maximum_error = apply(
+        abs(projection_error),
+        1L,
+        max
+    )
+
+    estimable =
+        is.finite(maximum_error) &
+        maximum_error <= tolerance
+
+
+    ###### 8.6.12. Return Estimability Indicators ####
+
+    unname(estimable)
+}
+
+###### 8.7. Linear Random-Effects Predictions ####
+
+.econ_fere_predict_re = function(
+    object,
+    newdata = NULL,
+    conditional = FALSE,
+    new_levels = c("zero", "na", "error"),
+    nonestimable = c("na", "error"),
+    na.action = stats::na.pass
+) {
+
+    ###### 8.7.1. Validate Prediction Options ####
+
+    if (!is.logical(conditional) ||
+        length(conditional) != 1L ||
+        is.na(conditional)) {
+
+        stop(
+            "'conditional' must be TRUE or FALSE.",
+            call. = FALSE
+        )
+    }
+
+    new_levels = match.arg(
+        new_levels
+    )
+
+    nonestimable = match.arg(
+        nonestimable
+    )
+
+    na.action = match.fun(
+        na.action
+    )
+
+    if (
+        !identical(na.action, stats::na.pass) &&
+        !identical(na.action, stats::na.fail)
+    ) {
+
+        stop(
+            paste0(
+                "Prediction currently supports ",
+                "na.pass and na.fail."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.7.2. Validate Random-Effects Specification ####
+
+    if (length(object$effects) != 1L) {
+
+        stop(
+            paste0(
+                "Prediction currently supports only ",
+                "single-way random effects."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.7.3. Handle In-Sample Predictions ####
+
+    if (is.null(newdata)) {
+
+        if (conditional) {
+
+            return(
+                object$fitted.conditional
+            )
+        }
+
+        return(
+            object$fitted.marginal
+        )
+    }
+
+
+    ###### 8.7.4. Construct Prediction Design ####
+
+    prepared = .econ_fere_prediction_frame(
+        object = object,
+        newdata = newdata
+    )
+
+    N = prepared$nobs
+
+
+    ###### 8.7.5. Initialize Prediction Vector ####
+
+    prediction = stats::setNames(
+        rep(
+            NA_real_,
+            N
+        ),
+        prepared$row_names
+    )
+
+
+    ###### 8.7.6. Prepare Conditional Grouping Information ####
+
+    groups = NULL
+
+    if (conditional) {
+
+        groups = .econ_fere_prediction_groups(
+            object = object,
+            newdata = newdata
+        )
+    }
+
+    if (N == 0L) {
+
+        return(prediction)
+    }
+
+
+    ###### 8.7.7. Validate Missing Prediction Observations ####
+
+    incomplete =
+        !prepared$complete
+
+    if (conditional) {
+
+        incomplete =
+            incomplete |
+            groups$missing
+    }
+
+    if (
+        identical(na.action, stats::na.fail) &&
+        any(incomplete)
+    ) {
+
+        stop(
+            "Missing or non-finite values in prediction data.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.7.8. Validate Previously Unseen Random-Effect Groups ####
+
+    if (conditional &&
+        new_levels == "error" &&
+        any(groups$unseen)) {
+
+        stop(
+            paste0(
+                "Prediction data contain previously unseen ",
+                "random-effect levels."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.7.9. Identify Candidate Prediction Rows ####
+
+    candidate =
+        !incomplete
+
+    if (conditional &&
+        new_levels == "na") {
+
+        candidate =
+            candidate &
+            !groups$unseen
+    }
+
+    valid = which(
+        candidate
+    )
+
+    if (length(valid) == 0L) {
+
+        return(prediction)
+    }
+
+
+    ###### 8.7.10. Validate Prediction Identification ####
+
+    identified = .econ_fere_re_estimability(
+        object = object,
+        X = prepared$X[
+            valid,
+            ,
+            drop = FALSE
+        ]
+    )
+
+    if (
+        nonestimable == "error" &&
+        any(!identified)
+    ) {
+
+        stop(
+            paste0(
+                "Some prediction rows are not estimable ",
+                "from the fitted model."
+            ),
+            call. = FALSE
+        )
+    }
+
+    valid = valid[
+        identified
+    ]
+
+    if (length(valid) == 0L) {
+
+        return(prediction)
+    }
+
+
+    ###### 8.7.11. Initialize Marginal Regression Contributions ####
+
+    linear_prediction = numeric(
+        length(valid)
+    )
+
+    estimable =
+        object$estimable
+
+
+    ###### 8.7.12. Calculate Estimable Coefficient Contributions ####
+
+    if (length(estimable) > 0L) {
+
+        coefficient_names = names(
+            object$coefficients
+        )[estimable]
+
+        design_columns = match(
+            coefficient_names,
+            colnames(prepared$X)
+        )
+
+        if (anyNA(design_columns)) {
+
+            stop(
+                paste0(
+                    "Prediction coefficients could not be ",
+                    "aligned with the design matrix."
+                ),
+                call. = FALSE
+            )
+        }
+
+        beta =
+            object$coefficients[estimable]
+
+        linear_prediction = as.numeric(
+            prepared$X[
+                valid,
+                design_columns,
+                drop = FALSE
+            ] %*% beta
+        )
+    }
+
+
+    ###### 8.7.13. Extract Stored Random Effects ####
+
+    if (conditional) {
+
+        group_names = as.character(
+            object$group_levels[[1L]]
+        )
+
+        effect_positions = match(
+            group_names,
+            names(object$random.effects)
+        )
+
+        if (anyNA(effect_positions)) {
+
+            stop(
+                paste0(
+                    "Stored random effects could not be ",
+                    "aligned with grouping levels."
+                ),
+                call. = FALSE
+            )
+        }
+
+        random_effects =
+            object$random.effects[effect_positions]
+
+        codes =
+            groups$group_codes[[1L]][valid]
+
+
+        ###### 8.7.14. Calculate Conditional Random-Effect Contributions ####
+
+        random_contribution = numeric(
+            length(valid)
+        )
+
+        known = which(
+            !is.na(codes)
+        )
+
+        if (length(known) > 0L) {
+
+            random_contribution[known] =
+                as.numeric(
+                    random_effects[codes[known]]
+                )
+        }
+
+        linear_prediction =
+            linear_prediction +
+            random_contribution
+    }
+
+
+    ###### 8.7.15. Add Prediction Offsets ####
+
+    linear_prediction =
+        linear_prediction +
+        prepared$offset[valid]
+
+
+    ###### 8.7.16. Validate Prediction Values ####
+
+    if (any(!is.finite(linear_prediction))) {
+
+        stop(
+            "The random-effects prediction produced non-finite values.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.7.17. Expand Prediction Vector ####
+
+    prediction[valid] =
+        linear_prediction
+
+
+    ###### 8.7.18. Return Predictions ####
+
+    prediction
 }
