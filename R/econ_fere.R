@@ -648,6 +648,72 @@
 #' components, and empirical best linear unbiased predictions
 #' of group random effects are also stored in the model object.
 #' 
+#' \strong{Predictions}
+#'
+#' Point predictions for linear fixed-effects models are
+#' available through the standard predict method.
+#'
+#' Predictions include the contributions of estimable
+#' regression slopes, estimated fixed effects, and
+#' formula offsets.
+#'
+#' In-sample predictions correspond to the retained
+#' estimation sample. Out-of-sample predictions can be
+#' calculated for new observations with identified
+#' predictor and fixed-effect combinations.
+#'
+#' Prediction model matrices preserve the stored model
+#' terms, factor levels, and contrasts, including
+#' training-dependent formula transformations.
+#'
+#' Prediction data must contain the variables required
+#' by the regression formula and the specified
+#' fixed-effect grouping dimensions.
+#'
+#' Previously unseen fixed-effect levels return NA
+#' predictions by default and can alternatively be
+#' rejected explicitly.
+#'
+#' Prediction identification is evaluated using the
+#' complete estimation design, including the original
+#' regressors and fixed-effect indicator space.
+#'
+#' This prevents unidentified predictions involving
+#' disconnected grouping structures, inconsistent
+#' nested grouping combinations, absorbed regressors,
+#' or collinear regression coefficients.
+#'
+#' Fully identified fixed-effect specifications use
+#' a fast prediction pathway without reconstructing
+#' the complete fixed-effect indicator design.
+#'
+#' Other specifications use a row-space projection
+#' with a dense allocation limit of five million
+#' elements for each checked design matrix.
+#'
+#' Zero-weight observations do not contribute to
+#' prediction identification.
+#'
+#' In-sample predictions for unidentified zero-weight
+#' observations may be reported as NA even when the
+#' corresponding stored fitted values are numeric.
+#'
+#' Missing and non-finite predictor values are retained
+#' as NA predictions when the prediction design can
+#' be constructed successfully. Prediction currently
+#' supports na.pass and na.fail.
+#'
+#' Formula transformations and ordinary regression
+#' factor levels remain subject to model-frame
+#' construction requirements.
+#'
+#' Point predictions do not depend on the covariance
+#' estimator selected during model estimation.
+#'
+#' Random-effects predictions, prediction standard
+#' errors, and prediction intervals are not currently
+#' implemented.
+#' 
 #' \strong{Statistical Inference}
 #'
 #' Coefficient-level statistical inference is based on
@@ -5854,4 +5920,1063 @@ confint.econ_fere = function(
     ###### 7.9.5. Return Overall Significance Test ####
 
     result
+}
+
+
+#### 8. Predictions ####
+
+###### 8.1. Prediction Model Frame ####
+
+.econ_fere_prediction_frame = function(
+    object,
+    newdata
+) {
+
+    ###### 8.1.1. Validate Prediction Data ####
+
+    if (!is.data.frame(newdata)) {
+
+        stop(
+            "'newdata' must be a data frame.",
+            call. = FALSE
+        )
+    }
+
+    N = nrow(newdata)
+
+
+    ###### 8.1.2. Construct Response-Free Terms ####
+
+    prediction_terms = stats::delete.response(
+        object$terms
+    )
+
+
+    ###### 8.1.3. Handle Empty Prediction Data ####
+
+    if (N == 0L) {
+
+        X = object$x[
+            integer(0),
+            ,
+            drop = FALSE
+        ]
+
+        return(
+            list(
+                X = X,
+                offset = numeric(0),
+                complete = logical(0),
+                row_names = character(0),
+                nobs = 0L
+            )
+        )
+    }
+
+
+    ###### 8.1.4. Construct Prediction Model Frame ####
+
+    prediction_frame = stats::model.frame(
+        formula = prediction_terms,
+        data = newdata,
+        na.action = stats::na.pass,
+        xlev = object$xlevels,
+        drop.unused.levels = FALSE
+    )
+
+    if (nrow(prediction_frame) != N) {
+
+        stop(
+            paste0(
+                "The prediction model frame does not ",
+                "preserve the supplied observations."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.1.5. Validate Predictor Classes ####
+
+    data_classes = attr(
+        prediction_terms,
+        "dataClasses"
+    )
+
+    if (!is.null(data_classes)) {
+
+        stats::.checkMFClasses(
+            data_classes,
+            prediction_frame
+        )
+    }
+
+
+    ###### 8.1.6. Construct Prediction Design Matrix ####
+
+    X = stats::model.matrix(
+        object = prediction_terms,
+        data = prediction_frame,
+        contrasts.arg = object$contrasts
+    )
+
+
+    ###### 8.1.7. Align Prediction Design Columns ####
+
+    original_names = colnames(
+        object$x
+    )
+
+    prediction_names = colnames(
+        X
+    )
+
+    if (
+        anyDuplicated(prediction_names) ||
+        !setequal(
+            original_names,
+            prediction_names
+        )
+    ) {
+
+        stop(
+            paste0(
+                "The prediction design matrix does not ",
+                "match the fitted model design."
+            ),
+            call. = FALSE
+        )
+    }
+
+    X = X[
+        ,
+        match(
+            original_names,
+            prediction_names
+        ),
+        drop = FALSE
+    ]
+
+    if (nrow(X) != N) {
+
+        stop(
+            "The prediction design matrix has an invalid number of rows.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.1.8. Extract Prediction Offsets ####
+
+    offset = stats::model.offset(
+        prediction_frame
+    )
+
+    if (is.null(offset)) {
+
+        offset = rep.int(
+            0,
+            N
+        )
+    }
+
+    offset = as.numeric(
+        offset
+    )
+
+    if (length(offset) != N) {
+
+        stop(
+            "The prediction offset has an invalid length.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.1.9. Identify Complete Prediction Observations ####
+
+    complete =
+        rowSums(!is.finite(X)) == 0L &
+        is.finite(offset)
+
+
+    ###### 8.1.10. Return Prediction Components ####
+
+    list(
+        X = X,
+        offset = offset,
+        complete = complete,
+        row_names = row.names(newdata),
+        nobs = N
+    )
+}
+
+
+###### 8.2. Prediction Grouping Variables ####
+
+.econ_fere_prediction_groups = function(
+    object,
+    newdata
+) {
+
+    ###### 8.2.1. Extract Grouping Specification ####
+
+    effects = object$effects
+
+    N = nrow(newdata)
+
+    missing_columns = setdiff(
+        effects,
+        names(newdata)
+    )
+
+
+    ###### 8.2.2. Validate Grouping Columns ####
+
+    if (length(missing_columns) > 0L) {
+
+        stop(
+            paste0(
+                "Prediction data are missing grouping variables: ",
+                paste(
+                    missing_columns,
+                    collapse = ", "
+                ),
+                "."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.2.3. Initialize Grouping Components ####
+
+    group_codes = vector(
+        "list",
+        length(effects)
+    )
+
+    names(group_codes) = effects
+
+    missing_group = rep.int(
+        FALSE,
+        N
+    )
+
+    unseen_group = rep.int(
+        FALSE,
+        N
+    )
+
+
+    ###### 8.2.4. Match Original Grouping Levels ####
+
+    for (j in seq_along(effects)) {
+
+        variable = effects[j]
+
+        values = newdata[[variable]]
+
+        if (
+            !is.atomic(values) ||
+            is.complex(values) ||
+            !is.null(dim(values)) ||
+            length(values) != N
+        ) {
+
+            stop(
+                paste0(
+                    "Invalid prediction grouping variable: ",
+                    variable,
+                    "."
+                ),
+                call. = FALSE
+            )
+        }
+
+        original_levels =
+            object$group_levels[[j]]
+
+        codes = match(
+            values,
+            original_levels
+        )
+
+        missing = is.na(values)
+
+        unseen =
+            !missing &
+            is.na(codes)
+
+        missing_group =
+            missing_group | missing
+
+        unseen_group =
+            unseen_group | unseen
+
+        group_codes[[j]] =
+            codes
+    }
+
+
+    ###### 8.2.5. Return Grouping Information ####
+
+    list(
+        group_codes = group_codes,
+        missing = missing_group,
+        unseen = unseen_group,
+        complete = !missing_group & !unseen_group
+    )
+}
+
+###### 8.3. Fixed-Effects Prediction Estimability ####
+
+.econ_fere_fe_estimability = function(
+    object,
+    X,
+    group_codes,
+    max_cells = 5e6,
+    tolerance = 1e-8,
+    rank_tolerance = 1e-10
+) {
+
+    ###### 8.3.1. Extract Prediction Dimensions ####
+
+    N_new = nrow(X)
+
+    if (N_new == 0L) {
+
+        return(logical(0))
+    }
+
+    positive = object$weights > 0
+
+    N = sum(positive)
+
+    group_counts = vapply(
+        object$group_levels,
+        length,
+        integer(1)
+    )
+
+    J = length(group_counts)
+
+    K_original = ncol(
+        object$x
+    )
+
+
+    ###### 8.3.2. Calculate Maximum Identifiable Rank ####
+
+    intercept_columns = sum(
+        colnames(object$x) == "(Intercept)"
+    )
+
+    maximum_absorbed_rank =
+        sum(group_counts) - (J - 1L)
+
+    maximum_slope_rank =
+        K_original - intercept_columns
+
+
+    ###### 8.3.3. Fast Path for Fully Identified Predictions ####
+
+    if (
+        object$df_absorbed == maximum_absorbed_rank &&
+        object$rank == maximum_slope_rank
+    ) {
+
+        return(
+            rep.int(
+                TRUE,
+                N_new
+            )
+        )
+    }
+
+
+    ###### 8.3.4. Validate Computational Requirements ####
+
+    total_columns =
+        K_original + sum(group_counts)
+
+    if (
+        as.double(N) * total_columns > max_cells ||
+        as.double(N_new) * total_columns > max_cells
+    ) {
+
+        stop(
+            paste0(
+                "The fixed-effects prediction estimability ",
+                "check exceeds its current dense matrix size limit."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.3.5. Reconstruct Estimation Grouping Indicators ####
+
+    original_codes = lapply(
+        object$group_codes,
+        function(g) {
+            g[positive]
+        }
+    )
+
+    D_original = .econ_fere_sparse_indicators(
+        group_codes = original_codes,
+        group_counts = group_counts
+    )
+
+
+    ###### 8.3.6. Construct Complete Estimation Design ####
+
+    Z_original = cbind(
+        object$x[
+            positive,
+            ,
+            drop = FALSE
+        ],
+        as.matrix(D_original)
+    )
+
+
+    ###### 8.3.7. Construct Complete Prediction Design ####
+
+    D_new = .econ_fere_sparse_indicators(
+        group_codes = group_codes,
+        group_counts = group_counts
+    )
+
+    Z_new = cbind(
+        X,
+        as.matrix(D_new)
+    )
+
+    if (
+        ncol(Z_original) != total_columns ||
+        ncol(Z_new) != total_columns
+    ) {
+
+        stop(
+            "Invalid full fixed-effects prediction design.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.3.8. Standardize Design Columns ####
+
+    column_scale = apply(
+        abs(Z_original),
+        2L,
+        max
+    )
+
+    column_scale[
+        column_scale == 0
+    ] = 1
+
+    Z_original = sweep(
+        Z_original,
+        2L,
+        column_scale,
+        "/"
+    )
+
+    Z_new = sweep(
+        Z_new,
+        2L,
+        column_scale,
+        "/"
+    )
+
+    if (
+        any(!is.finite(Z_original)) ||
+        any(!is.finite(Z_new))
+    ) {
+
+        stop(
+            "The standardized prediction design contains non-finite values.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.3.9. Calculate Estimation Row-Space Rank ####
+
+    qr_Z = qr(
+        t(Z_original),
+        tol = rank_tolerance,
+        LAPACK = FALSE
+    )
+
+    row_rank = qr_Z$rank
+
+    if (row_rank != object$rank_total) {
+
+        stop(
+            paste0(
+                "The reconstructed prediction design rank ",
+                "does not match the fitted model rank."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.3.10. Construct Orthogonal Row-Space Basis ####
+
+    Q = qr.Q(
+        qr_Z,
+        complete = FALSE
+    )
+
+    Q = Q[
+        ,
+        seq_len(row_rank),
+        drop = FALSE
+    ]
+
+
+    ###### 8.3.11. Normalize Prediction Design Rows ####
+
+    row_scale = apply(
+        abs(Z_new),
+        1L,
+        max
+    )
+
+    row_scale[
+        row_scale == 0
+    ] = 1
+
+    Z_normalized =
+        Z_new / row_scale
+
+
+    ###### 8.3.12. Project Prediction Rows onto Estimation Space ####
+
+    Z_projected =
+        (Z_normalized %*% Q) %*% t(Q)
+
+    projection_error =
+        Z_normalized - Z_projected
+
+
+    ###### 8.3.13. Evaluate Prediction Estimability ####
+
+    maximum_error = apply(
+        abs(projection_error),
+        1L,
+        max
+    )
+
+    estimable =
+        is.finite(maximum_error) &
+        maximum_error <= tolerance
+
+
+    ###### 8.3.14. Return Estimability Indicators ####
+
+    unname(estimable)
+}
+
+###### 8.4. Linear Fixed-Effects Predictions ####
+
+.econ_fere_predict_fe = function(
+    object,
+    newdata = NULL,
+    new_levels = c("na", "error"),
+    nonestimable = c("na", "error"),
+    na.action = stats::na.pass
+) {
+
+    ###### 8.4.1. Validate Prediction Options ####
+
+    new_levels = match.arg(
+        new_levels
+    )
+
+    nonestimable = match.arg(
+        nonestimable
+    )
+
+    na.action = match.fun(
+        na.action
+    )
+
+    if (
+        !identical(na.action, stats::na.pass) &&
+        !identical(na.action, stats::na.fail)
+    ) {
+
+        stop(
+            paste0(
+                "Prediction currently supports ",
+                "na.pass and na.fail."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.4.2. Handle In-Sample Predictions ####
+
+    if (is.null(newdata)) {
+
+        prediction = object$fitted.values
+
+        zero_weight = which(
+            object$weights == 0
+        )
+
+        if (length(zero_weight) == 0L) {
+
+            return(prediction)
+        }
+
+
+        ###### 8.4.3. Validate Zero-Weight Predictions ####
+
+        zero_codes = lapply(
+            object$group_codes,
+            function(g) {
+                g[zero_weight]
+            }
+        )
+
+        identified = .econ_fere_fe_estimability(
+            object = object,
+            X = object$x[
+                zero_weight,
+                ,
+                drop = FALSE
+            ],
+            group_codes = zero_codes
+        )
+
+        invalid = zero_weight[
+            !identified
+        ]
+
+        if (length(invalid) > 0L) {
+
+            if (nonestimable == "error") {
+
+                stop(
+                    paste0(
+                        "Some in-sample predictions ",
+                        "are not estimable."
+                    ),
+                    call. = FALSE
+                )
+            }
+
+            prediction[invalid] = NA_real_
+        }
+
+        return(prediction)
+    }
+
+
+    ###### 8.4.4. Construct Prediction Design ####
+
+    prepared = .econ_fere_prediction_frame(
+        object = object,
+        newdata = newdata
+    )
+
+    groups = .econ_fere_prediction_groups(
+        object = object,
+        newdata = newdata
+    )
+
+    N = prepared$nobs
+
+
+    ###### 8.4.5. Initialize Prediction Vector ####
+
+    prediction = stats::setNames(
+        rep(
+            NA_real_,
+            N
+        ),
+        prepared$row_names
+    )
+
+    if (N == 0L) {
+
+        return(prediction)
+    }
+
+
+    ###### 8.4.6. Validate Missing Prediction Observations ####
+
+    incomplete =
+        !prepared$complete |
+        groups$missing
+
+    if (
+        identical(na.action, stats::na.fail) &&
+        any(incomplete)
+    ) {
+
+        stop(
+            "Missing or non-finite values in prediction data.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.4.7. Validate Previously Unseen Groups ####
+
+    if (
+        new_levels == "error" &&
+        any(groups$unseen)
+    ) {
+
+        stop(
+            paste0(
+                "Prediction data contain previously unseen ",
+                "fixed-effect levels."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.4.8. Identify Candidate Prediction Rows ####
+
+    valid = which(
+        prepared$complete &
+            groups$complete
+    )
+
+    if (length(valid) == 0L) {
+
+        return(prediction)
+    }
+
+
+    ###### 8.4.9. Validate Prediction Identification ####
+
+    candidate_codes = lapply(
+        groups$group_codes,
+        function(g) {
+            g[valid]
+        }
+    )
+
+    identified = .econ_fere_fe_estimability(
+        object = object,
+        X = prepared$X[
+            valid,
+            ,
+            drop = FALSE
+        ],
+        group_codes = candidate_codes
+    )
+
+    if (
+        nonestimable == "error" &&
+        any(!identified)
+    ) {
+
+        stop(
+            paste0(
+                "Some prediction rows are not estimable ",
+                "from the fitted model."
+            ),
+            call. = FALSE
+        )
+    }
+
+    valid = valid[
+        identified
+    ]
+
+    if (length(valid) == 0L) {
+
+        return(prediction)
+    }
+
+
+    ###### 8.4.10. Initialize Regression Contributions ####
+
+    linear_prediction = numeric(
+        length(valid)
+    )
+
+    estimable = object$estimable
+
+
+    ###### 8.4.11. Calculate Estimable Slope Contributions ####
+
+    if (length(estimable) > 0L) {
+
+        coefficient_names = names(
+            object$coefficients
+        )[estimable]
+
+        design_columns = match(
+            coefficient_names,
+            colnames(prepared$X)
+        )
+
+        if (anyNA(design_columns)) {
+
+            stop(
+                paste0(
+                    "Prediction coefficients could not be ",
+                    "aligned with the design matrix."
+                ),
+                call. = FALSE
+            )
+        }
+
+        beta =
+            object$coefficients[estimable]
+
+        linear_prediction = as.numeric(
+            prepared$X[
+                valid,
+                design_columns,
+                drop = FALSE
+            ] %*% beta
+        )
+    }
+
+
+    ###### 8.4.12. Extract Fixed-Effect Coefficients ####
+
+    fixed_effects = if (
+        length(object$effects) == 1L
+    ) {
+
+        list(
+            object$fixed.effects
+        )
+
+    } else {
+
+        object$fixed.effects
+    }
+
+
+    ###### 8.4.13. Calculate Fixed-Effect Contributions ####
+
+    for (j in seq_along(object$effects)) {
+
+        group_names = as.character(
+            object$group_levels[[j]]
+        )
+
+        effect_positions = match(
+            group_names,
+            names(fixed_effects[[j]])
+        )
+
+        if (anyNA(effect_positions)) {
+
+            stop(
+                paste0(
+                    "Stored fixed effects could not be ",
+                    "aligned with grouping levels."
+                ),
+                call. = FALSE
+            )
+        }
+
+        alpha = fixed_effects[[j]][
+            effect_positions
+        ]
+
+        codes = groups$group_codes[[j]][
+            valid
+        ]
+
+        linear_prediction =
+            linear_prediction +
+            as.numeric(alpha[codes])
+    }
+
+
+    ###### 8.4.14. Add Prediction Offsets ####
+
+    linear_prediction =
+        linear_prediction +
+        prepared$offset[valid]
+
+
+    ###### 8.4.15. Validate Prediction Values ####
+
+    if (any(!is.finite(linear_prediction))) {
+
+        stop(
+            "The fixed-effects prediction produced non-finite values.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.4.16. Expand Prediction Vector ####
+
+    prediction[valid] =
+        linear_prediction
+
+
+    ###### 8.4.17. Return Predictions ####
+
+    prediction
+}
+
+
+###### 8.5. Public Prediction Method ####
+
+#' Predictions for Fixed and Random Effects Regression
+#'
+#' Calculates predictions from a fitted econ_fere model.
+#' Currently supports point predictions for linear
+#' fixed-effects models.
+#'
+#' @param object An object of class "econ_fere".
+#' @param newdata Optional data frame containing predictor
+#'   variables and the required grouping variables.
+#'   If NULL, predictions are returned for the estimation
+#'   sample.
+#' @param type Prediction type. Currently supports "response".
+#' @param new_levels Action for previously unseen fixed-effect
+#'   levels. Use "na" to return NA or "error" to reject the
+#'   prediction specification.
+#' @param nonestimable Action for prediction rows that are
+#'   not identified by the fitted model. Use "na" to return
+#'   NA or "error" to reject the prediction specification.
+#' @param na.action Missing-data handling function.
+#'   Currently supports na.pass and na.fail.
+#' @param ... Additional arguments. Currently unsupported.
+#'
+#' @details
+#' Fixed-effects predictions include the contribution of
+#' estimable slope coefficients, estimated fixed effects,
+#' and model offsets.
+#'
+#' Prediction design matrices are constructed using the
+#' stored model terms, factor levels, and contrasts.
+#'
+#' Previously unseen fixed-effect levels are not assigned
+#' an arbitrary zero effect.
+#'
+#' Prediction identification is evaluated using the
+#' complete estimation design, including the original
+#' regressors and fixed-effect indicators.
+#'
+#' Known grouping levels do not necessarily imply that
+#' their combined contribution is identified, particularly
+#' in disconnected multi-way fixed-effect structures.
+#'
+#' Fully identified fixed-effect specifications use a
+#' fast prediction pathway without reconstructing the
+#' complete indicator design.
+#'
+#' Other specifications use an orthogonal row-space
+#' projection with a dense matrix allocation limit.
+#'
+#' Zero-weight observations do not contribute to prediction
+#' identification. In-sample predictions for zero-weight
+#' observations may therefore differ from stored fitted
+#' values when their linear predictions are unidentified.
+#'
+#' Missing and non-finite predictor values are retained
+#' as NA predictions under na.pass. Unknown levels of
+#' ordinary regression factors are subject to standard
+#' model-frame validation.
+#'
+#' Random-effects predictions, prediction standard errors,
+#' and prediction intervals are not currently implemented.
+#'
+#' @return A named numeric vector of point predictions.
+#'
+#' @export
+predict.econ_fere = function(
+    object,
+    newdata = NULL,
+    type = "response",
+    new_levels = c("na", "error"),
+    nonestimable = c("na", "error"),
+    na.action = stats::na.pass,
+    ...
+) {
+
+    ###### 8.5.1. Validate Model Object ####
+
+    if (!inherits(object, "econ_fere")) {
+
+        stop(
+            "'object' must inherit from class 'econ_fere'.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.5.2. Validate Prediction Type ####
+
+    if (!identical(type, "response")) {
+
+        stop(
+            "Currently only type = 'response' is supported.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.5.3. Validate Additional Arguments ####
+
+    if (length(list(...)) > 0L) {
+
+        stop(
+            "Additional prediction arguments are not currently supported.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.5.4. Validate Model Family ####
+
+    if (!identical(object$model_type, "lm")) {
+
+        stop(
+            "Prediction is currently implemented only for model = 'lm'.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.5.5. Dispatch Linear Fixed-Effects Predictions ####
+
+    if (identical(object$estimator, "fe")) {
+
+        return(
+            .econ_fere_predict_fe(
+                object = object,
+                newdata = newdata,
+                new_levels = match.arg(new_levels),
+                nonestimable = match.arg(nonestimable),
+                na.action = na.action
+            )
+        )
+    }
+
+
+    ###### 8.5.6. Reject Unimplemented Prediction Methods ####
+
+    stop(
+        paste0(
+            "Prediction is not yet implemented for estimator = '",
+            object$estimator,
+            "'."
+        ),
+        call. = FALSE
+    )
 }

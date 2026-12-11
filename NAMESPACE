@@ -106,6 +106,7 @@ S3method(df.residual,econ_fere)
 S3method(fitted,econ_fere)
 S3method(residuals,econ_fere)
 S3method(confint,econ_fere)
+S3method(predict,econ_fere)
 
 importFrom(stats,df.residual)
 importFrom(stats,fitted)

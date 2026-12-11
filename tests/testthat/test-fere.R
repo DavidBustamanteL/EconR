@@ -8033,7 +8033,7 @@ testthat::test_that(
 )
 
 
-###### 7. Statistical Inference Tests ####
+#### 7. Statistical Inference Tests ####
 
 ###### 7.1. Classical Single-Way FE Inference ####
 
@@ -12189,5 +12189,2186 @@ testthat::test_that(
                 )
             }
         }
+    }
+)
+
+
+#### 8. Prediction Tests ####
+
+###### 8.1. Single-Way FE In-Sample Predictions ####
+
+testthat::test_that(
+    "FE in-sample predictions reproduce fitted values",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat
+        )
+
+        testthat::expect_equal(
+            predict(fit),
+            fitted(fit),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(predict(fit)),
+            unname(fitted(ref)),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            fitted(fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            length(predict(fit)),
+            nrow(dat)
+        )
+    }
+)
+
+
+###### 8.2. Weighted Multi-Way FE Predictions ####
+
+testthat::test_that(
+    "Weighted multi-way FE predictions reproduce WLS",
+    {
+
+        dat = make_fere_data()
+
+        dat = dat[
+            -c(3L, 15L, 28L, 47L, 81L),
+        ]
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c(
+                "firm",
+                "year",
+                "employee"
+            ),
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 +
+                factor(firm) +
+                factor(year) +
+                factor(employee),
+            data = dat,
+            weights = w
+        )
+
+        testthat::expect_equal(
+            predict(fit),
+            fitted(fit),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(predict(fit)),
+            unname(fitted(ref)),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            fitted(fit),
+            tolerance = 1e-8
+        )
+    }
+)
+
+###### 8.3. Single-Way FE Out-of-Sample Predictions ####
+
+testthat::test_that(
+    "FE predictions for new observations match dummy-variable OLS",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat
+        )
+
+        new = data.frame(
+            firm = c(1, 3, 5, 12),
+            x1 = c(-1, 0, 1, 2),
+            x2 = c(0.5, -0.5, 1, 0)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_length(
+            actual,
+            nrow(new)
+        )
+
+        testthat::expect_identical(
+            names(actual),
+            row.names(new)
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual))
+        )
+    }
+)
+
+
+###### 8.4. Multi-Way FE Out-of-Sample Predictions ####
+
+testthat::test_that(
+    "Multi-way FE predicts new covariates and known groups",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c(
+                "firm",
+                "year",
+                "employee"
+            ),
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 +
+                factor(firm) +
+                factor(year) +
+                factor(employee),
+            data = dat,
+            weights = w
+        )
+
+        new = data.frame(
+            firm = c(1, 4, 7, 12),
+            year = c(2020, 2021, 2023, 2024),
+            employee = c(1, 2, 3, 1),
+            x1 = c(-1, 0, 1, 2),
+            x2 = c(0.5, -0.5, 1, 0)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_length(
+            actual,
+            nrow(new)
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual))
+        )
+    }
+)
+
+
+###### 8.5. New Identified Fixed-Effect Combinations ####
+
+testthat::test_that(
+    "Previously unobserved but identified FE combinations are predictable",
+    {
+
+        dat = make_fere_data()
+
+        training = dat[
+            !(dat$firm == 1L & dat$year == 2024L),
+        ]
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = training,
+            effects = c("firm", "year")
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 +
+                factor(firm) +
+                factor(year),
+            data = training
+        )
+
+        new = data.frame(
+            firm = 1L,
+            year = 2024L,
+            x1 = 0.5,
+            x2 = -0.5
+        )
+
+        testthat::expect_false(
+            any(
+                training$firm == 1L &
+                    training$year == 2024L
+            )
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_true(
+            is.finite(actual)
+        )
+
+        testthat::expect_equal(
+            actual,
+            stats::predict(
+                ref,
+                newdata = new
+            ),
+            tolerance = 1e-8
+        )
+    }
+)
+
+###### 8.6. Previously Unseen Single-Way Fixed Effects ####
+
+testthat::test_that(
+    "Unseen FE levels return NA or explicit errors",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = data.frame(
+            firm = c(1L, 999L, 3L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_true(
+            is.finite(actual[1L])
+        )
+
+        testthat::expect_true(
+            is.na(actual[2L])
+        )
+
+        testthat::expect_true(
+            is.finite(actual[3L])
+        )
+
+        testthat::expect_length(
+            actual,
+            3L
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                new_levels = "error"
+            ),
+            "previously unseen fixed-effect levels"
+        )
+    }
+)
+
+
+###### 8.7. Previously Unseen Multi-Way Fixed Effects ####
+
+testthat::test_that(
+    "Any unseen grouping dimension invalidates the prediction row",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c("firm", "year")
+        )
+
+        new = data.frame(
+            firm = c(1L, 999L, 2L, 999L),
+            year = c(2020L, 2021L, 9999L, 9999L),
+            x1 = c(0, 1, 2, 3),
+            x2 = c(1, 0, -1, 2)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_true(
+            is.finite(actual[1L])
+        )
+
+        testthat::expect_true(
+            all(is.na(actual[2:4]))
+        )
+
+        testthat::expect_length(
+            actual,
+            nrow(new)
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                new_levels = "error"
+            ),
+            "previously unseen fixed-effect levels"
+        )
+    }
+)
+
+
+###### 8.8. Grouping Identifier Types ####
+
+testthat::test_that(
+    "FE prediction matches grouping labels independently of factor order",
+    {
+
+        dat = make_fere_data()
+
+        dat$firm_label = paste0(
+            "Firm_",
+            dat$firm
+        )
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm_label"
+        )
+
+        new = data.frame(
+            firm_label = c(
+                "Firm_1",
+                "Firm_2",
+                "Firm_3"
+            ),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1)
+        )
+
+        expected = predict(
+            fit,
+            newdata = new
+        )
+
+        new$firm_label = factor(
+            new$firm_label,
+            levels = rev(
+                unique(dat$firm_label)
+            )
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual))
+        )
+    }
+)
+
+###### 8.9. Disconnected Fixed-Effect Predictions ####
+
+testthat::test_that(
+    "Predictions reject unidentified combinations across components",
+    {
+
+        dat = make_fere_data()
+
+        keep =
+            (dat$firm <= 6L & dat$year <= 2021L) |
+            (dat$firm > 6L & dat$year >= 2022L)
+
+        dat = dat[keep, ]
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c("firm", "year")
+        )
+
+        new = data.frame(
+            firm = c(1L, 7L, 1L, 7L),
+            year = c(2020L, 2024L, 2024L, 2020L),
+            x1 = c(0, 1, 0, 1),
+            x2 = c(1, 0, 1, 0)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual[1:2]))
+        )
+
+        testthat::expect_true(
+            all(is.na(actual[3:4]))
+        )
+
+        testthat::expect_no_error(
+            predict(
+                fit,
+                newdata = new[1:2, ],
+                nonestimable = "error"
+            )
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                nonestimable = "error"
+            ),
+            "not estimable"
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            fitted(fit),
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.10. Nested Fixed-Effect Predictions ####
+
+testthat::test_that(
+    "Nested FE predictions reject inconsistent grouping combinations",
+    {
+
+        dat = make_fere_data()
+
+        dat$region =
+            (dat$firm - 1L) %/% 3L + 1L
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c(
+                "firm",
+                "year",
+                "region"
+            ),
+            weights = w
+        )
+
+        ref = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c("firm", "year"),
+            weights = w
+        )
+
+        new = data.frame(
+            firm = c(1L, 1L, 12L),
+            year = c(2020L, 2020L, 2024L),
+            region = c(1L, 2L, 4L),
+            x1 = c(0, 0, 1),
+            x2 = c(1, 1, 0)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        expected = predict(
+            ref,
+            newdata = new[c(1L, 3L), ]
+        )
+
+        testthat::expect_equal(
+            actual[c(1L, 3L)],
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_true(
+            is.na(actual[2L])
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                nonestimable = "error"
+            ),
+            "not estimable"
+        )
+    }
+)
+
+
+###### 8.11. Fixed-Effect Dimension Ordering ####
+
+testthat::test_that(
+    "Identified predictions are invariant to FE dimension ordering",
+    {
+
+        dat = make_fere_data()
+
+        dat$region =
+            (dat$firm - 1L) %/% 3L + 1L
+
+        first = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c(
+                "firm",
+                "year",
+                "region"
+            ),
+            weights = w
+        )
+
+        second = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c(
+                "region",
+                "year",
+                "firm"
+            ),
+            weights = w
+        )
+
+        new = dat[
+            c(1L, 25L, 75L, 120L),
+        ]
+
+        new$x1 = new$x1 + 0.5
+
+        actual = predict(
+            first,
+            newdata = new
+        )
+
+        expected = predict(
+            second,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual))
+        )
+    }
+)
+
+###### 8.12. Predictions With Absorbed Regressors ####
+
+testthat::test_that(
+    "FE predictions enforce identification of absorbed regressors",
+    {
+
+        dat = make_fere_data()
+
+        dat$firm_constant =
+            2 * dat$firm
+
+        fit = econ_fere(
+            y ~ x1 + x2 + firm_constant,
+            data = dat,
+            effects = "firm"
+        )
+
+        ref = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = data.frame(
+            firm = c(1L, 1L, 2L),
+            x1 = c(0, 0, 1),
+            x2 = c(1, 1, 0),
+            firm_constant = c(2, 3, 4)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        expected = predict(
+            ref,
+            newdata = new[c(1L, 3L), ]
+        )
+
+        testthat::expect_true(
+            is.na(coef(fit)[["firm_constant"]])
+        )
+
+        testthat::expect_equal(
+            actual[c(1L, 3L)],
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_true(
+            is.na(actual[2L])
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                nonestimable = "error"
+            ),
+            "not estimable"
+        )
+    }
+)
+
+
+###### 8.13. Predictions With Collinear Regressors ####
+
+testthat::test_that(
+    "FE predictions enforce original collinearity relationships",
+    {
+
+        dat = make_fere_data()
+
+        dat$x_duplicate =
+            2 * dat$x1
+
+        fit = econ_fere(
+            y ~ x1 + x2 + x_duplicate,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        ref = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L),
+            x1 = c(1, 1, 2),
+            x2 = c(0, 0, 1),
+            x_duplicate = c(2, 3, 4)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        expected = predict(
+            ref,
+            newdata = new[c(1L, 3L), ]
+        )
+
+        testthat::expect_equal(
+            actual[c(1L, 3L)],
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_true(
+            is.na(actual[2L])
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                nonestimable = "error"
+            ),
+            "not estimable"
+        )
+    }
+)
+
+
+###### 8.14. Jointly Absorbed Multi-Way Regressors ####
+
+testthat::test_that(
+    "FE predictions detect jointly absorbed regressors",
+    {
+
+        dat = make_fere_data()
+
+        dat$joint_constant =
+            2 * dat$firm +
+            0.5 * (dat$year - 2020)
+
+        fit = econ_fere(
+            y ~ x1 + x2 + joint_constant,
+            data = dat,
+            effects = c("firm", "year")
+        )
+
+        new = dat[
+            c(1L, 25L, 75L),
+        ]
+
+        new$joint_constant[2L] =
+            new$joint_constant[2L] + 1
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_true(
+            is.na(coef(fit)[["joint_constant"]])
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual[c(1L, 3L)]))
+        )
+
+        testthat::expect_true(
+            is.na(actual[2L])
+        )
+    }
+)
+
+###### 8.15. Factor and Interaction Predictions ####
+
+testthat::test_that(
+    "FE predictions preserve factors and interaction coding",
+    {
+
+        dat = make_fere_data()
+
+        dat$category = factor(
+            rep(
+                c("A", "B", "C"),
+                length.out = nrow(dat)
+            )
+        )
+
+        fit = econ_fere(
+            y ~ x1 * category + x2,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ x1 * category +
+                x2 +
+                factor(firm),
+            data = dat,
+            weights = w
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L, 4L),
+            x1 = c(-1, 0, 1, 2),
+            x2 = c(1, 0, 1, 0),
+            category = factor(
+                c("A", "C", "B", "A"),
+                levels = c("C", "B", "A")
+            )
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            fitted(fit),
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.16. Polynomial and Transformed Predictions ####
+
+testthat::test_that(
+    "FE predictions preserve training-dependent formula transformations",
+    {
+
+        dat = make_fere_data()
+
+        dat$x_positive =
+            exp(dat$x2)
+
+        fit = econ_fere(
+            y ~ poly(x1, 2) +
+                log(x_positive) +
+                I(x2^2),
+            data = dat,
+            effects = "firm"
+        )
+
+        ref = stats::lm(
+            y ~ poly(x1, 2) +
+                log(x_positive) +
+                I(x2^2) +
+                factor(firm),
+            data = dat
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L),
+            x1 = c(-0.2, 0.4, 1.5),
+            x2 = c(0.1, -0.4, 0.7),
+            x_positive = c(0.5, 1, 2)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new[2L, , drop = FALSE]
+            ),
+            actual[2L],
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            fitted(fit),
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.17. Standardized Predictor Predictions ####
+
+testthat::test_that(
+    "FE predictions reuse training centering and scaling",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ scale(x1) + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        ref = stats::lm(
+            y ~ scale(x1) +
+                x2 +
+                factor(firm),
+            data = dat
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L),
+            x1 = c(10, 11, 12),
+            x2 = c(1, 0, -1)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new[1L, , drop = FALSE]
+            ),
+            actual[1L],
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.18. Unknown Ordinary Regression Factor Levels ####
+
+testthat::test_that(
+    "Prediction rejects unseen ordinary regression factor levels",
+    {
+
+        dat = make_fere_data()
+
+        dat$category = factor(
+            rep(
+                c("A", "B"),
+                length.out = nrow(dat)
+            )
+        )
+
+        fit = econ_fere(
+            y ~ x1 + x2 + category,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = data.frame(
+            firm = 1L,
+            x1 = 1,
+            x2 = 0,
+            category = "C"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new
+            ),
+            "new level"
+        )
+    }
+)
+
+###### 8.19. Fixed-Effects Predictions With Offsets ####
+
+testthat::test_that(
+    "FE predictions include new observation offsets",
+    {
+
+        dat = make_fere_data()
+
+        dat$offset_value =
+            0.25 * dat$x2
+
+        fit = econ_fere(
+            y ~ x1 + x2 +
+                offset(offset_value),
+            data = dat,
+            effects = c("firm", "year"),
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 +
+                factor(firm) +
+                factor(year) +
+                offset(offset_value),
+            data = dat,
+            weights = w
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L),
+            year = c(2020L, 2021L, 2022L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1),
+            offset_value = c(0.2, 0.5, 1)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-8
+        )
+
+        new$offset_value =
+            new$offset_value + 2
+
+        shifted = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_equal(
+            shifted,
+            actual + 2,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            fitted(fit),
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.20. Fixed-Effects Predictions Without Intercept ####
+
+testthat::test_that(
+    "FE predictions support no-intercept formulas",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ 0 + x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        ref = stats::lm(
+            y ~ 0 + x1 + x2 + factor(firm),
+            data = dat
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1)
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            stats::predict(
+                ref,
+                newdata = new
+            ),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            fitted(fit),
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.21. Fixed-Effects-Only Predictions ####
+
+testthat::test_that(
+    "FE-only models predict estimated group contributions",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ 1,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ factor(firm),
+            data = dat,
+            weights = w
+        )
+
+        new = data.frame(
+            firm = c(1L, 3L, 7L)
+        )
+
+        testthat::expect_length(
+            coef(fit),
+            0L
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            stats::predict(
+                ref,
+                newdata = new
+            ),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(fit),
+            fitted(fit),
+            tolerance = 1e-10
+        )
+    }
+)
+
+
+###### 8.22. Multi-Way Fixed-Effects-Only Predictions ####
+
+testthat::test_that(
+    "Multi-way FE-only models support point predictions",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ 1,
+            data = dat,
+            effects = c("firm", "year")
+        )
+
+        ref = stats::lm(
+            y ~ factor(firm) +
+                factor(year),
+            data = dat
+        )
+
+        new = data.frame(
+            firm = c(1L, 4L, 7L),
+            year = c(2020L, 2022L, 2024L)
+        )
+
+        testthat::expect_length(
+            coef(fit),
+            0L
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = new
+            ),
+            stats::predict(
+                ref,
+                newdata = new
+            ),
+            tolerance = 1e-8
+        )
+    }
+)
+
+###### 8.23. Missing Prediction Observations ####
+
+testthat::test_that(
+    "FE prediction preserves incomplete observation positions",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, NA_integer_, 4L, 5L),
+            x1 = c(0, NA, 1, 2, Inf),
+            x2 = c(1, 0, 1, 0, 2)
+        )
+
+        row.names(new) = paste0(
+            "Observation_",
+            seq_len(nrow(new))
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_length(
+            actual,
+            nrow(new)
+        )
+
+        testthat::expect_identical(
+            names(actual),
+            row.names(new)
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual[c(1L, 4L)]))
+        )
+
+        testthat::expect_true(
+            all(is.na(actual[c(2L, 3L, 5L)]))
+        )
+
+        testthat::expect_equal(
+            actual[c(1L, 4L)],
+            predict(
+                fit,
+                newdata = new[c(1L, 4L), ]
+            ),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                na.action = stats::na.fail
+            ),
+            "Missing or non-finite"
+        )
+    }
+)
+
+
+###### 8.24. Estimation Subsets and Missing Data ####
+
+testthat::test_that(
+    "FE predictions preserve estimation-sample alignment",
+    {
+
+        dat = make_fere_data()
+
+        dat$x1[c(7L, 25L)] = NA
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            subset = year >= 2021,
+            weights = w
+        )
+
+        expected_used = which(
+            dat$year >= 2021 &
+                complete.cases(
+                    dat[, c("y", "x1", "x2", "w")]
+                )
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat,
+            subset = year >= 2021,
+            weights = w
+        )
+
+        actual = predict(
+            fit,
+            newdata = dat
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = dat
+        )
+
+        testthat::expect_identical(
+            fit$used,
+            expected_used
+        )
+
+        testthat::expect_equal(
+            actual,
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            actual[expected_used],
+            fitted(fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_length(
+            predict(fit),
+            length(expected_used)
+        )
+
+        testthat::expect_length(
+            actual,
+            nrow(dat)
+        )
+    }
+)
+
+
+###### 8.25. Missing Prediction Offsets ####
+
+testthat::test_that(
+    "Missing offsets invalidate only the corresponding prediction rows",
+    {
+
+        dat = make_fere_data()
+
+        dat$offset_value =
+            dat$x2 / 4
+
+        fit = econ_fere(
+            y ~ x1 + x2 +
+                offset(offset_value),
+            data = dat,
+            effects = "firm"
+        )
+
+        new = dat[
+            c(1L, 2L, 3L),
+        ]
+
+        new$offset_value[2L] =
+            NA_real_
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual[c(1L, 3L)]))
+        )
+
+        testthat::expect_true(
+            is.na(actual[2L])
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                na.action = stats::na.fail
+            ),
+            "Missing or non-finite"
+        )
+    }
+)
+
+###### 8.26. Identified Zero-Weight Predictions ####
+
+testthat::test_that(
+    "Zero-weight observations remain predictable when identified",
+    {
+
+        dat = make_fere_data()
+
+        dat$w[c(1L, 5L, 20L)] = 0
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat[dat$w > 0, ],
+            weights = w
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = dat
+        )
+
+        testthat::expect_equal(
+            predict(fit),
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            expected,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_length(
+            predict(fit),
+            nrow(dat)
+        )
+
+        testthat::expect_equal(
+            nobs(fit),
+            sum(dat$w > 0)
+        )
+    }
+)
+
+
+###### 8.27. Unidentified Zero-Weight Predictions ####
+
+testthat::test_that(
+    "Zero-weight observations do not identify collinear regressors",
+    {
+
+        dat = make_fere_data()
+
+        dat$x_duplicate =
+            2 * dat$x1
+
+        dat$w[1L] = 0
+
+        dat$x_duplicate[1L] =
+            dat$x_duplicate[1L] + 1
+
+        fit = econ_fere(
+            y ~ x1 + x2 + x_duplicate,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        actual = predict(fit)
+
+        actual_new = predict(
+            fit,
+            newdata = dat
+        )
+
+        testthat::expect_true(
+            is.na(coef(fit)[["x_duplicate"]])
+        )
+
+        testthat::expect_true(
+            is.na(actual[1L])
+        )
+
+        testthat::expect_true(
+            is.na(actual_new[1L])
+        )
+
+        testthat::expect_equal(
+            actual[-1L],
+            fitted(fit)[-1L],
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            actual,
+            actual_new,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                nonestimable = "error"
+            ),
+            "not estimable"
+        )
+    }
+)
+
+
+###### 8.28. Zero-Weight Fixed-Effect Connections ####
+
+testthat::test_that(
+    "Zero-weight observations do not connect disconnected FE structures",
+    {
+
+        dat = make_fere_data()
+
+        connected =
+            (dat$firm <= 6L & dat$year <= 2021L) |
+            (dat$firm > 6L & dat$year >= 2022L)
+
+        dat$w = ifelse(
+            connected,
+            1,
+            0
+        )
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c("firm", "year"),
+            weights = w
+        )
+
+        actual = predict(fit)
+
+        actual_new = predict(
+            fit,
+            newdata = dat
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual[connected]))
+        )
+
+        testthat::expect_true(
+            all(is.na(actual[!connected]))
+        )
+
+        testthat::expect_equal(
+            actual,
+            actual_new,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            nobs(fit),
+            sum(connected)
+        )
+    }
+)
+
+###### 8.29. Fast Fixed-Effects Prediction Pathway ####
+
+testthat::test_that(
+    "Fully identified FE predictions avoid dense reconstruction",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c(
+                "firm",
+                "year",
+                "employee"
+            )
+        )
+
+        new = dat[
+            c(1L, 15L, 25L),
+        ]
+
+        prepared = .econ_fere_prediction_frame(
+            object = fit,
+            newdata = new
+        )
+
+        groups = .econ_fere_prediction_groups(
+            object = fit,
+            newdata = new
+        )
+
+        actual = .econ_fere_fe_estimability(
+            object = fit,
+            X = prepared$X,
+            group_codes = groups$group_codes,
+            max_cells = 1L
+        )
+
+        testthat::expect_identical(
+            actual,
+            rep(TRUE, nrow(new))
+        )
+
+        testthat::expect_true(
+            all(is.finite(
+                predict(
+                    fit,
+                    newdata = new
+                )
+            ))
+        )
+    }
+)
+
+
+###### 8.30. Prediction Estimability Allocation Limit ####
+
+testthat::test_that(
+    "General FE prediction protects against excessive allocations",
+    {
+
+        dat = make_fere_data()
+
+        dat$x_duplicate =
+            2 * dat$x1
+
+        fit = econ_fere(
+            y ~ x1 + x2 + x_duplicate,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = dat[
+            c(1L, 15L, 25L),
+        ]
+
+        prepared = .econ_fere_prediction_frame(
+            object = fit,
+            newdata = new
+        )
+
+        groups = .econ_fere_prediction_groups(
+            object = fit,
+            newdata = new
+        )
+
+        testthat::expect_error(
+            .econ_fere_fe_estimability(
+                object = fit,
+                X = prepared$X,
+                group_codes = groups$group_codes,
+                max_cells = 1L
+            ),
+            "dense matrix size limit"
+        )
+
+        testthat::expect_identical(
+            .econ_fere_fe_estimability(
+                object = fit,
+                X = prepared$X,
+                group_codes = groups$group_codes
+            ),
+            rep(TRUE, nrow(new))
+        )
+    }
+)
+
+
+###### 8.31. High-Dimensional FE Predictions ####
+
+testthat::test_that(
+    "High-dimensional identified FE models support fast predictions",
+    {
+
+        set.seed(2026)
+
+        dat = expand.grid(
+            firm = seq_len(1500L),
+            year = seq_len(5L)
+        )
+
+        N = nrow(dat)
+
+        dat$x1 = rnorm(N)
+
+        dat$x2 = rnorm(N)
+
+        firm_effect = rnorm(1500L)
+
+        year_effect = rnorm(5L)
+
+        dat$y =
+            1 +
+            0.8 * dat$x1 -
+            0.4 * dat$x2 +
+            firm_effect[dat$firm] +
+            year_effect[dat$year] +
+            rnorm(N)
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c("firm", "year")
+        )
+
+        testthat::expect_true(
+            as.double(N) *
+                (
+                    ncol(fit$x) +
+                    sum(fit$n_groups)
+                ) > 5e6
+        )
+
+        actual = predict(
+            fit,
+            newdata = dat
+        )
+
+        testthat::expect_length(
+            actual,
+            N
+        )
+
+        testthat::expect_true(
+            all(is.finite(actual))
+        )
+
+        testthat::expect_equal(
+            actual,
+            fitted(fit),
+            tolerance = 1e-8
+        )
+
+        new = data.frame(
+            firm = c(1L, 750L, 1500L),
+            year = c(1L, 3L, 5L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1)
+        )
+
+        testthat::expect_true(
+            all(is.finite(
+                predict(
+                    fit,
+                    newdata = new
+                )
+            ))
+        )
+    }
+)
+
+###### 8.32. Prediction Covariance Independence ####
+
+testthat::test_that(
+    "FE point predictions are independent of covariance selection",
+    {
+
+        dat = make_fere_data()
+
+        dat$cluster_id = interaction(
+            dat$firm,
+            dat$year,
+            drop = TRUE
+        )
+
+        covariance_types = c(
+            "classical",
+            "HC0",
+            "HC1",
+            "HC2",
+            "HC3",
+            "HC4",
+            "HC4m",
+            "HC5",
+            "CR0",
+            "CR1",
+            "CR1p",
+            "CR1S",
+            "CR2",
+            "CR3",
+            "stata"
+        )
+
+        cluster_types = c(
+            "CR0",
+            "CR1",
+            "CR1p",
+            "CR1S",
+            "CR2",
+            "CR3",
+            "stata"
+        )
+
+        ref = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        new = data.frame(
+            firm = c(1L, 2L, 3L),
+            x1 = c(0, 1, 2),
+            x2 = c(1, 0, -1)
+        )
+
+        expected = predict(
+            ref,
+            newdata = new
+        )
+
+        for (type in covariance_types) {
+
+            if (type %in% cluster_types) {
+
+                fit = econ_fere(
+                    y ~ x1 + x2,
+                    data = dat,
+                    effects = "firm",
+                    weights = w,
+                    vcov = type,
+                    cluster = cluster_id
+                )
+
+            } else {
+
+                fit = econ_fere(
+                    y ~ x1 + x2,
+                    data = dat,
+                    effects = "firm",
+                    weights = w,
+                    vcov = type
+                )
+            }
+
+            testthat::expect_equal(
+                predict(fit),
+                predict(ref),
+                tolerance = 1e-10
+            )
+
+            testthat::expect_equal(
+                predict(
+                    fit,
+                    newdata = new
+                ),
+                expected,
+                tolerance = 1e-10
+            )
+
+            testthat::expect_equal(
+                coef(fit),
+                coef(ref),
+                tolerance = 1e-10
+            )
+        }
+    }
+)
+
+###### 8.33. Invalid Prediction Data ####
+
+testthat::test_that(
+    "FE prediction validates supplied data",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = matrix(
+                    1,
+                    nrow = 3L,
+                    ncol = 3L
+                )
+            ),
+            "must be a data frame"
+        )
+
+        new = data.frame(
+            x1 = c(0, 1),
+            x2 = c(1, 0)
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new
+            ),
+            "missing grouping variables"
+        )
+
+        new$firm = list(
+            1L,
+            2L
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new
+            ),
+            "Invalid prediction grouping variable"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = data.frame(
+                    firm = 1L,
+                    x1 = 0
+                )
+            )
+        )
+    }
+)
+
+
+###### 8.34. Invalid Prediction Options ####
+
+testthat::test_that(
+    "FE prediction rejects unsupported prediction options",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                type = "terms"
+            ),
+            "only type = 'response'"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                new_levels = "zero"
+            ),
+            "arg"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                nonestimable = "ignore"
+            ),
+            "arg"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                na.action = stats::na.omit
+            ),
+            "na.pass and na.fail"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                se.fit = TRUE
+            ),
+            "Additional prediction arguments"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                interval = "confidence"
+            ),
+            "Additional prediction arguments"
+        )
+    }
+)
+
+
+###### 8.35. Empty Prediction Data ####
+
+testthat::test_that(
+    "FE prediction supports zero-row prediction datasets",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = dat[
+            integer(0),
+            ,
+            drop = FALSE
+        ]
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_type(
+            actual,
+            "double"
+        )
+
+        testthat::expect_length(
+            actual,
+            0L
+        )
+    }
+)
+
+
+###### 8.36. All Invalid Prediction Observations ####
+
+testthat::test_that(
+    "Prediction returns aligned NA values when no rows are valid",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = data.frame(
+            firm = c(999L, NA_integer_, 1L),
+            x1 = c(0, 1, NA),
+            x2 = c(1, 0, 2)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new
+        )
+
+        testthat::expect_length(
+            actual,
+            3L
+        )
+
+        testthat::expect_true(
+            all(is.na(actual))
+        )
+
+        testthat::expect_identical(
+            names(actual),
+            row.names(new)
+        )
+    }
+)
+
+
+###### 8.37. Unsupported Random-Effects Predictions ####
+
+testthat::test_that(
+    "Unimplemented RE predictions are explicitly rejected",
+    {
+
+        dat = make_fere_re_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        testthat::expect_error(
+            predict(fit),
+            "not yet implemented for estimator = 're'"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = dat
+            ),
+            "not yet implemented for estimator = 're'"
+        )
     }
 )
