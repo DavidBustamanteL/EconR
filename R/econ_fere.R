@@ -765,8 +765,59 @@
 #' Point predictions do not depend on the covariance
 #' estimator selected during model estimation.
 #'
-#' Prediction standard errors and prediction intervals
-#' are not currently implemented.
+#' \strong{Fixed-Effects Prediction Uncertainty}
+#'
+#' For linear fixed-effects models, prediction standard
+#' errors are available through se.fit = TRUE.
+#' Confidence intervals for the estimated conditional
+#' mean are requested using interval = "confidence".
+#'
+#' Prediction uncertainty incorporates the uncertainty
+#' of estimable regression coefficients, estimated fixed
+#' effects, and their covariance. The complete estimation
+#' design is reconstructed and reduced to a full-rank
+#' representation using a weighted QR decomposition.
+#'
+#' Confidence intervals use the covariance estimator
+#' selected during estimation. Classical and
+#' heteroskedasticity-robust intervals use residual
+#' degrees of freedom. Cluster-robust intervals use
+#' the number of positive-weight clusters minus one,
+#' except for CR2, which uses prediction-specific
+#' degrees of freedom from the HTZ approximation.
+#'
+#' Cluster-robust prediction uncertainty remains subject
+#' to cluster-level identification and replication
+#' requirements. Degenerate cluster variances do not
+#' necessarily indicate an absence of sampling uncertainty.
+#'
+#' Prediction intervals for independent future
+#' observations are requested using interval = "prediction"
+#' and require classical covariance. They account for
+#' both conditional-mean uncertainty and future
+#' observation variance under the classical model.
+#'
+#' The confidence or prediction interval level is
+#' controlled by level, which defaults to 0.95.
+#' Optional positive future-observation precision weights
+#' can be supplied through pred.weights. Future weights
+#' default to one and do not automatically inherit
+#' the original estimation weights.
+#'
+#' Unavailable point predictions retain missing prediction
+#' standard errors and interval limits. The selected
+#' covariance estimator does not alter point predictions.
+#'
+#' Prediction uncertainty is subject to a dense matrix
+#' allocation limit of five million elements per checked
+#' design matrix and additional covariance allocation
+#' safeguards. High-dimensional fixed-effects point
+#' predictions remain available independently of this
+#' uncertainty calculation.
+#'
+#' Standard errors and intervals for marginal and
+#' conditional random-effects predictions are not
+#' currently implemented.
 #' 
 #' \strong{Statistical Inference}
 #'
@@ -7010,6 +7061,10 @@ predict.econ_fere = function(
     nonestimable = c("na", "error"),
     na.action = stats::na.pass,
     conditional = FALSE,
+    se.fit = FALSE,
+    interval = c("none", "confidence", "prediction"),
+    level = 0.95,
+    pred.weights = NULL,
     ...
 ) {
 
@@ -7035,15 +7090,43 @@ predict.econ_fere = function(
     }
 
 
-    ###### 8.5.3. Validate Additional Arguments ####
+    ###### 8.5.3.1. Validate Prediction Uncertainty Options ####
 
-    if (length(list(...)) > 0L) {
+    if (!is.logical(se.fit) ||
+        length(se.fit) != 1L ||
+        is.na(se.fit)) {
 
         stop(
-            "Additional prediction arguments are not currently supported.",
+            "'se.fit' must be TRUE or FALSE.",
             call. = FALSE
         )
     }
+
+    interval = match.arg(interval)
+
+    if (!is.numeric(level) ||
+        is.complex(level) ||
+        length(level) != 1L ||
+        !is.finite(level) ||
+        level <= 0 ||
+        level >= 1) {
+
+        stop(
+            "'level' must be a number strictly between zero and one.",
+            call. = FALSE
+        )
+    }
+
+    if (!is.null(pred.weights) &&
+        interval != "prediction") {
+
+        stop(
+            "'pred.weights' requires interval = 'prediction'.",
+            call. = FALSE
+        )
+    }
+
+    uncertainty = se.fit || interval != "none"
 
 
     ###### 8.5.4. Validate Model Family ####
@@ -7094,13 +7177,27 @@ predict.econ_fere = function(
             choices = c("na", "error")
         )
 
+        prediction = .econ_fere_predict_fe(
+            object = object,
+            newdata = newdata,
+            new_levels = new_levels,
+            nonestimable = nonestimable,
+            na.action = na.action
+        )
+
+        if (!uncertainty) {
+            return(prediction)
+        }
+
         return(
-            .econ_fere_predict_fe(
+            .econ_fere_predict_fe_uncertainty(
                 object = object,
                 newdata = newdata,
-                new_levels = new_levels,
-                nonestimable = nonestimable,
-                na.action = na.action
+                prediction = prediction,
+                se.fit = se.fit,
+                interval = interval,
+                level = level,
+                pred.weights = pred.weights
             )
         )
     }
@@ -7109,6 +7206,17 @@ predict.econ_fere = function(
     ###### 8.5.7. Dispatch Linear Random-Effects Predictions ####
 
     if (identical(object$estimator, "re")) {
+
+        if (uncertainty) {
+
+            stop(
+                paste0(
+                    "Random-effects prediction uncertainty ",
+                    "is not yet implemented."
+                ),
+                call. = FALSE
+            )
+        }
 
         new_levels = match.arg(
             new_levels,
@@ -7688,4 +7796,843 @@ predict.econ_fere = function(
     ###### 8.7.18. Return Predictions ####
 
     prediction
+}
+
+
+###### 8.8. Linear Fixed-Effects Prediction Uncertainty ####
+
+.econ_fere_predict_fe_uncertainty = function(
+    object,
+    newdata,
+    prediction,
+    se.fit,
+    interval,
+    level,
+    pred.weights = NULL,
+    max_cells = 5e6,
+    tolerance = 1e-10
+) {
+
+    ###### 8.8.1. Identify Covariance Specification ####
+
+    type = object$vcov_type
+
+    cluster_types = c(
+        "CR0",
+        "CR1",
+        "CR1p",
+        "CR1S",
+        "CR2",
+        "CR3",
+        "stata"
+    )
+
+    hc_types = c(
+        "HC0",
+        "HC1",
+        "HC2",
+        "HC3",
+        "HC4",
+        "HC4m",
+        "HC5"
+    )
+
+    if (!type %in% c(
+        "classical",
+        hc_types,
+        cluster_types
+    )) {
+
+        stop(
+            "Unsupported prediction covariance estimator.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.8.2. Validate Prediction Interval Specification ####
+
+    if (interval == "prediction" &&
+        type != "classical") {
+
+        stop(
+            paste0(
+                "Prediction intervals require ",
+                "classical covariance."
+            ),
+            call. = FALSE
+        )
+    }
+
+    N_new = length(prediction)
+
+    if (is.null(pred.weights)) {
+
+        pred.weights = rep.int(1, N_new)
+
+    } else {
+
+        if (!is.numeric(pred.weights) ||
+            is.complex(pred.weights) ||
+            !is.null(dim(pred.weights)) ||
+            !length(pred.weights) %in% c(1L, N_new) ||
+            any(!is.finite(pred.weights)) ||
+            any(pred.weights <= 0)) {
+
+            stop(
+                paste0(
+                    "'pred.weights' must contain positive, ",
+                    "finite prediction weights."
+                ),
+                call. = FALSE
+            )
+        }
+
+        if (length(pred.weights) == 1L) {
+
+            pred.weights = rep.int(
+                pred.weights,
+                N_new
+            )
+        }
+    }
+
+
+    ###### 8.8.3. Initialize Prediction Uncertainty ####
+
+    prediction_se = stats::setNames(
+        rep(NA_real_, N_new),
+        names(prediction)
+    )
+
+    prediction_df = if (type == "CR2") {
+
+        stats::setNames(
+            rep(NA_real_, N_new),
+            names(prediction)
+        )
+
+    } else if (type %in% cluster_types) {
+
+        object$n_clusters - 1
+
+    } else {
+
+        object$df.residual
+    }
+
+    valid = which(
+        is.finite(prediction)
+    )
+
+
+    ###### 8.8.4. Construct Full Prediction Covariance Design ####
+
+    if (length(valid) > 0L) {
+
+        design = .econ_fere_fe_uncertainty_design(
+            object = object,
+            newdata = newdata,
+            valid = valid,
+            max_cells = max_cells,
+            tolerance = tolerance
+        )
+
+
+        ###### 8.8.5. Calculate Full-Design Covariance ####
+
+        covariance = .econ_fere_fe_uncertainty_vcov(
+            object = object,
+            design = design,
+            type = type,
+            max_cells = max_cells
+        )
+
+        V = covariance$vcov
+        L = design$L
+
+
+        ###### 8.8.6. Calculate Prediction Variances ####
+
+        variance = rowSums(
+            (L %*% V) * L
+        )
+
+        variance_scale = rowSums(
+            (abs(L) %*% abs(V)) * abs(L)
+        )
+
+        if (any(!is.finite(variance)) ||
+            any(variance < -1e-10 * variance_scale)) {
+
+            stop(
+                "Invalid fixed-effects prediction variance.",
+                call. = FALSE
+            )
+        }
+
+        variance = pmax(
+            variance,
+            0
+        )
+
+        prediction_se[valid] = sqrt(
+            variance
+        )
+
+
+        ###### 8.8.7. CR2 Prediction-Specific Degrees of Freedom ####
+
+        if (type == "CR2") {
+
+            for (i in seq_along(valid)) {
+
+                if (variance[i] <= 0) {
+                    next
+                }
+
+                contrast = L[
+                    i,
+                    ,
+                    drop = FALSE
+                ]
+
+                colnames(contrast) = names(
+                    stats::coef(covariance$model)
+                )
+
+                result = clubSandwich::Wald_test(
+                    obj = covariance$model,
+                    constraints = contrast,
+                    vcov = covariance$vcov,
+                    test = "HTZ"
+                )
+
+                df_i = as.numeric(
+                    result$df_denom[1L]
+                )
+
+                if (!is.na(df_i) && df_i > 0) {
+
+                    prediction_df[valid[i]] = df_i
+                }
+            }
+        }
+    }
+
+
+    ###### 8.8.8. Construct Prediction Intervals ####
+
+    fit = prediction
+
+    if (interval != "none") {
+
+        critical = stats::qt(
+            (1 + level) / 2,
+            df = prediction_df
+        )
+
+        interval_se = prediction_se
+
+        if (interval == "prediction") {
+
+            interval_se = sqrt(
+                prediction_se^2 +
+                    object$sigma^2 / pred.weights
+            )
+        }
+
+        margin = critical * interval_se
+
+        fit = cbind(
+            fit = prediction,
+            lwr = prediction - margin,
+            upr = prediction + margin
+        )
+
+        rownames(fit) = names(prediction)
+    }
+
+
+    ###### 8.8.9. Return Prediction Results ####
+
+    if (se.fit) {
+
+        return(
+            list(
+                fit = fit,
+                se.fit = prediction_se,
+                df = prediction_df,
+                residual.scale = object$sigma
+            )
+        )
+    }
+
+    fit
+}
+
+
+###### 8.9. Full-Rank Fixed-Effects Prediction Design ####
+
+.econ_fere_fe_uncertainty_design = function(
+    object,
+    newdata,
+    valid,
+    max_cells = 5e6,
+    tolerance = 1e-10
+) {
+
+    ###### 8.9.1. Extract Estimation Sample ####
+
+    positive = object$weights > 0
+
+    w = object$weights[positive]
+
+    N = sum(positive)
+
+    p = object$rank_total
+
+    group_counts = vapply(
+        object$group_levels,
+        length,
+        integer(1)
+    )
+
+    total_columns =
+        ncol(object$x) +
+        sum(group_counts)
+
+
+    ###### 8.9.2. Validate Computational Requirements ####
+
+    if (
+        as.double(N) * total_columns > max_cells ||
+        as.double(length(valid)) * total_columns > max_cells ||
+        as.double(p)^2 > max_cells
+    ) {
+
+        stop(
+            paste0(
+                "Fixed-effects prediction uncertainty exceeds ",
+                "its current dense matrix size limit."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.9.3. Construct Estimation Indicators ####
+
+    estimation_codes = lapply(
+        object$group_codes,
+        function(g) {
+            g[positive]
+        }
+    )
+
+    D = .econ_fere_sparse_indicators(
+        group_codes = estimation_codes,
+        group_counts = group_counts
+    )
+
+    Z = cbind(
+        object$x[
+            positive,
+            ,
+            drop = FALSE
+        ],
+        as.matrix(D)
+    )
+
+
+    ###### 8.9.4. Construct Prediction Indicators ####
+
+    if (is.null(newdata)) {
+
+        X_new = object$x
+
+        prediction_codes =
+            object$group_codes
+
+    } else {
+
+        prepared = .econ_fere_prediction_frame(
+            object = object,
+            newdata = newdata
+        )
+
+        groups = .econ_fere_prediction_groups(
+            object = object,
+            newdata = newdata
+        )
+
+        X_new = prepared$X
+
+        prediction_codes =
+            groups$group_codes
+    }
+
+    prediction_codes = lapply(
+        prediction_codes,
+        function(g) {
+            g[valid]
+        }
+    )
+
+    D_new = .econ_fere_sparse_indicators(
+        group_codes = prediction_codes,
+        group_counts = group_counts
+    )
+
+    Z_new = cbind(
+        X_new[
+            valid,
+            ,
+            drop = FALSE
+        ],
+        as.matrix(D_new)
+    )
+
+
+    ###### 8.9.5. Standardize Design Columns ####
+
+    column_scale = apply(
+        abs(Z),
+        2L,
+        max
+    )
+
+    column_scale[column_scale == 0] = 1
+
+    Z = sweep(
+        Z,
+        2L,
+        column_scale,
+        "/"
+    )
+
+    Z_new = sweep(
+        Z_new,
+        2L,
+        column_scale,
+        "/"
+    )
+
+    if (any(!is.finite(Z)) ||
+        any(!is.finite(Z_new))) {
+
+        stop(
+            "Non-finite fixed-effects covariance design.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.9.6. Calculate Weighted QR Decomposition ####
+
+    Z_weighted = Z * sqrt(w)
+
+    qr_Z = qr(
+        Z_weighted,
+        tol = tolerance,
+        LAPACK = FALSE
+    )
+
+    if (qr_Z$rank != p) {
+
+        stop(
+            paste0(
+                "The prediction covariance design rank ",
+                "does not match the fitted model rank."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.9.7. Extract Full-Rank Orthogonal Basis ####
+
+    independent = qr_Z$pivot[
+        seq_len(p)
+    ]
+
+    Q = qr.Q(
+        qr_Z,
+        complete = FALSE
+    )[
+        ,
+        seq_len(p),
+        drop = FALSE
+    ]
+
+    R = qr.R(qr_Z)[
+        seq_len(p),
+        seq_len(p),
+        drop = FALSE
+    ]
+
+
+    ###### 8.9.8. Transform Prediction Contrasts ####
+
+    Z_reduced = Z_new[
+        ,
+        independent,
+        drop = FALSE
+    ]
+
+    L = t(
+        forwardsolve(
+            t(R),
+            t(Z_reduced)
+        )
+    )
+
+    if (any(!is.finite(L))) {
+
+        stop(
+            "Non-finite fixed-effects prediction contrasts.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.9.9. Return Prediction Covariance Design ####
+
+    list(
+        Q = Q,
+        L = L,
+        weights = w,
+        positive = positive,
+        residuals = as.numeric(
+            object$residuals[positive]
+        ),
+        nobs = N,
+        rank = p
+    )
+}
+
+
+###### 8.10. Full-Design Prediction Covariance Estimation ####
+
+.econ_fere_fe_uncertainty_vcov = function(
+    object,
+    design,
+    type,
+    max_cells = 5e6
+) {
+
+    ###### 8.10.1. Extract Orthogonal Regression Components ####
+
+    Q = design$Q
+
+    w = design$weights
+
+    e = design$residuals
+
+    N = design$nobs
+
+    p = design$rank
+
+
+    ###### 8.10.2. Classical Prediction Covariance ####
+
+    if (type == "classical") {
+
+        V = diag(
+            object$sigma^2,
+            nrow = p,
+            ncol = p
+        )
+
+        return(
+            list(vcov = V)
+        )
+    }
+
+
+    ###### 8.10.3. Heteroskedasticity-Robust Prediction Covariance ####
+
+    hc_types = c(
+        "HC0",
+        "HC1",
+        "HC2",
+        "HC3",
+        "HC4",
+        "HC4m",
+        "HC5"
+    )
+
+    if (type %in% hc_types) {
+
+        adjustment = rep.int(
+            1,
+            N
+        )
+
+        if (type == "HC1") {
+
+            adjustment = rep.int(
+                sqrt(N / object$df.residual),
+                N
+            )
+        }
+
+        if (type %in% c(
+            "HC2",
+            "HC3",
+            "HC4",
+            "HC4m",
+            "HC5"
+        )) {
+
+            h = rowSums(Q^2)
+
+            tolerance = sqrt(
+                .Machine$double.eps
+            )
+
+            if (any(1 - h <= tolerance)) {
+
+                stop(
+                    paste0(
+                        type,
+                        " is undefined or numerically unstable ",
+                        "for observations with leverage near one."
+                    ),
+                    call. = FALSE
+                )
+            }
+
+            relative_leverage = N * h / p
+
+            exponent = switch(
+                type,
+                HC2 = rep.int(1, N),
+                HC3 = rep.int(2, N),
+                HC4 = pmin(
+                    4,
+                    relative_leverage
+                ),
+                HC4m =
+                    pmin(1, relative_leverage) +
+                    pmin(1.5, relative_leverage),
+                HC5 = pmin(
+                    relative_leverage,
+                    max(
+                        4,
+                        0.7 * max(relative_leverage)
+                    )
+                ) / 2
+            )
+
+            adjustment =
+                (1 - h)^(-exponent / 2)
+        }
+
+        scores = Q * (
+            sqrt(w) *
+            e *
+            adjustment
+        )
+
+        V = crossprod(
+            scores
+        )
+
+        return(
+            list(vcov = V)
+        )
+    }
+
+
+    ###### 8.10.4. Extract Cluster Information ####
+
+    cluster = object$cluster[
+        design$positive
+    ]
+
+    cluster_codes = match(
+        cluster,
+        unique(cluster)
+    )
+
+    G = length(
+        unique(cluster_codes)
+    )
+
+    if (length(cluster_codes) != N ||
+        anyNA(cluster_codes) ||
+        G < 2L) {
+
+        stop(
+            "Invalid prediction cluster information.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.10.5. Cluster-Robust Prediction Covariance ####
+
+    if (type %in% c(
+        "CR0",
+        "CR1",
+        "CR1p",
+        "CR1S",
+        "stata"
+    )) {
+
+        components = list(
+            nobs = N,
+            n_clusters = G,
+            rank = object$rank,
+            rank_total = p
+        )
+
+        correction = .econ_fere_cluster_correction(
+            object = object,
+            components = components,
+            type = type
+        )
+
+        scores = Q * (
+            sqrt(w) * e
+        )
+
+        cluster_scores = rowsum(
+            scores,
+            group = cluster_codes,
+            reorder = FALSE
+        )
+
+        V = correction$correction *
+            crossprod(cluster_scores)
+
+        return(
+            list(vcov = V)
+        )
+    }
+
+
+    ###### 8.10.6. Validate Advanced Cluster Requirements ####
+
+    if (!type %in% c("CR2", "CR3")) {
+
+        stop(
+            "Unsupported prediction covariance estimator.",
+            call. = FALSE
+        )
+    }
+
+    cluster_sizes = tabulate(
+        cluster_codes
+    )
+
+    if (
+        as.double(G) * p^2 > max_cells ||
+        sum(as.double(cluster_sizes)^2) > max_cells
+    ) {
+
+        stop(
+            paste0(
+                "Advanced cluster prediction covariance exceeds ",
+                "its current dense matrix size limit."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.10.7. Construct Equivalent Orthogonal Regression ####
+
+    B = Q / sqrt(w)
+
+    reference_data = as.data.frame(B)
+
+    reference_names = paste0(
+        "z",
+        seq_len(p)
+    )
+
+    names(reference_data) = reference_names
+
+    reference_data$.econ_y =
+        object$y[design$positive] -
+        object$offset[design$positive]
+
+    reference_data$.econ_w = w
+
+    reference_formula = stats::reformulate(
+        termlabels = reference_names,
+        response = ".econ_y",
+        intercept = FALSE
+    )
+
+    reference_model = stats::lm(
+        formula = reference_formula,
+        data = reference_data,
+        weights = .econ_w,
+        na.action = stats::na.fail,
+        singular.ok = FALSE
+    )
+
+    if (reference_model$rank != p ||
+        !isTRUE(all.equal(
+            unname(stats::residuals(reference_model)),
+            e,
+            tolerance = 1e-7
+        ))) {
+
+        stop(
+            paste0(
+                "The prediction covariance reference regression ",
+                "does not reproduce the fitted model."
+            ),
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.10.8. Validate CR3 Identification ####
+
+    if (type == "CR3") {
+
+        reference = list(
+            model = reference_model,
+            weights = w,
+            cluster_codes = cluster_codes,
+            nobs = N,
+            rank = p
+        )
+
+        .econ_fere_cr3_validate(
+            reference = reference
+        )
+    }
+
+
+    ###### 8.10.9. Calculate Advanced Cluster Covariance ####
+
+    V = clubSandwich::vcovCR(
+        obj = reference_model,
+        cluster = cluster,
+        type = type,
+        target = rep.int(1, N),
+        inverse_var = FALSE
+    )
+
+    if (any(!is.finite(V))) {
+
+        stop(
+            "Non-finite advanced prediction covariance.",
+            call. = FALSE
+        )
+    }
+
+
+    ###### 8.10.10. Return Advanced Cluster Covariance ####
+
+    list(
+        vcov = V,
+        model = reference_model
+    )
 }

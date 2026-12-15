@@ -25,7 +25,8 @@ econ_fere(
 \item{data}{A data frame.}
 
 \item{effects}{Character vector identifying one or more
-fixed-effect grouping variables.}
+grouping variables for fixed effects, or a single
+grouping variable for random effects.}
 
 \item{time}{Optional time variable.}
 
@@ -33,20 +34,34 @@ fixed-effect grouping variables.}
 
 \item{model}{Model family. Currently supports "lm".}
 
-\item{estimator}{Estimator. Currently supports "fe".}
+\item{estimator}{Estimator. Currently supports "fe"
+for fixed effects and "re" for random effects.}
 
-\item{weights}{Optional nonnegative observation weights.}
+\item{weights}{Optional nonnegative observation weights.
+Non-unit observation weights are currently supported
+only for fixed-effects estimation.}
 
 \item{subset}{Optional subset of observations.}
 
 \item{na.action}{Missing-data handling function.}
 
-\item{vcov}{Covariance estimator. Currently supports "classical".}
+\item{vcov}{Covariance estimator. Currently supports
+"classical", "HC0", "HC1", "HC2", "HC3", "HC4",
+"HC4m", "HC5", "CR0", "CR1", "CR1p", "CR1S",
+"CR2", "CR3", and "stata".}
 
-\item{cluster}{Reserved for clustered covariance estimation.}
+\item{cluster}{Optional clustering variable, evaluated
+in the supplied data. Required for clustered covariance
+estimation.}
 }
 \value{
-An object of class "econ_fere".
+An object of class "econ_fere" containing coefficient
+  estimates, the selected covariance matrix, fitted values,
+  residuals, model rank, residual degrees of freedom,
+  estimation-sample information, and grouping information.
+  Depending on the selected estimator, the object also
+  contains estimated fixed effects or random effects,
+  variance components, and quasi-demeaning parameters.
 }
 \description{
 Estimates econometric models with fixed or random effects
@@ -55,7 +70,10 @@ for grouped cross-sectional and longitudinal data.
 \details{
 The current implementation supports single-way, two-way,
 and multi-way linear fixed effects through weighted within
-transformations.
+transformations, as well as single-way linear random
+effects through feasible generalized least squares.
+
+\strong{Fixed Effects}
 
 Multi-way fixed effects are absorbed using alternating
 projections. Absorbed degrees of freedom account for the
@@ -75,13 +93,12 @@ list containing one numeric vector per grouping dimension.
 Individual multi-way fixed-effect coefficients may not be
 uniquely identified without normalization.
 
-Fitted values and residuals correspond to the estimation
-sample.
-
 Multi-way absorption currently uses a relative convergence
 tolerance of 1e-12 and a maximum of 10000 iterations.
 Numerically absorbed regressors are identified using a
 relative tolerance of 1e-10.
+
+\strong{High-Dimensional Fixed Effects}
 
 For two-way fixed effects, absorbed degrees of freedom
 are calculated using connected components of a bipartite
@@ -97,4 +114,475 @@ absorbed rank calculation.
 
 Sparse rank calculations remain subject to numerical
 precision and available computational resources.
+
+\strong{Random Effects}
+
+Random-effects variance components are estimated using
+the Swamy-Arora quadratic-form estimator with
+degrees-of-freedom correction.
+
+Group-specific quasi-demeaning parameters accommodate
+unequal numbers of observations across groups.
+
+Random effects retain the overall intercept and
+group-invariant regressors when these coefficients
+are identifiable. Collinear coefficients are reported
+as NA.
+
+Negative estimated random-effect variances are truncated
+at zero. A zero random-effect variance reduces the
+transformed regression to pooled ordinary least squares.
+
+Random-effects estimation requires at least two groups,
+sufficient within and between degrees of freedom, and
+a positive estimated idiosyncratic variance.
+
+Non-unit observation weights, multi-way random effects,
+and correlated random effects are not currently supported.
+
+\strong{Covariance Estimation}
+
+Classical, heteroskedasticity-robust, and one-way
+cluster-robust covariance estimation are supported
+for linear fixed and random effects.
+
+The availability of individual covariance estimators
+depends on model identification, the clustering structure,
+numerical precision, and computational requirements.
+
+\strong{Heteroskedasticity-Robust Covariance}
+
+Heteroskedasticity-robust covariance estimation is
+available through HC0, HC1, HC2, HC3, HC4, HC4m,
+and HC5.
+
+For fixed effects, the HC1 finite-sample correction
+accounts for the rank of the absorbed fixed effects.
+
+Leverage-adjusted HC estimators account for both
+absorbed fixed effects and within-transformed
+regressors. For random effects, leverage is calculated
+from the quasi-demeaned regression design.
+
+Single-way weighted fixed-effect leverage is calculated
+directly from observation weights and group weight totals.
+Multi-way absorbed leverage is calculated using an
+orthogonal basis of the weighted fixed-effect indicator
+space.
+
+The multi-way leverage calculation currently uses a
+dense QR decomposition with a five-million-element
+allocation limit.
+
+Leverage-adjusted HC covariance estimation is rejected
+when observations have leverage numerically close to one.
+Other supported covariance estimators remain available
+for such specifications, subject to their own requirements.
+
+\strong{Cluster-Robust Covariance}
+
+One-way cluster-robust covariance estimation is
+available through CR0, CR1, CR1p, CR1S, CR2, CR3,
+and stata.
+
+CR0, CR1, CR1p, CR1S, and stata are calculated by
+aggregating transformed regression scores within
+clusters and applying the selected scalar
+finite-sample correction.
+
+Let N denote the number of positive-weight observations,
+G the number of positive-weight clusters, and p the
+relevant rank-based parameter count.
+
+CR0 applies no finite-sample correction.
+
+CR1 multiplies CR0 by G / (G - 1).
+
+CR1p multiplies CR0 by G / (G - p).
+
+CR1S multiplies CR0 by the product of G / (G - 1)
+and (N - 1) / (N - p).
+
+For fixed effects, CR1p and CR1S use the combined rank
+of estimable slope coefficients and absorbed fixed
+effects. For random effects, they use the rank of the
+quasi-demeaned regression design.
+
+CR1p requires the number of clusters to exceed the
+relevant parameter count. Consequently, CR1p may be
+unavailable when clustering at the fixed-effect level.
+
+\strong{Advanced Cluster-Robust Covariance}
+
+CR2 uses bias-reduced linearization with cluster-specific
+adjustment matrices. CR3 uses an approximate
+leave-one-cluster-out jackknife adjustment.
+
+CR2 and CR3 are calculated using the clubSandwich
+package and an equivalent full-rank linear regression.
+
+For fixed effects, the equivalent regression includes
+the within-transformed estimable regressors and a
+linearly independent subset of the absorbed fixed-effect
+indicator columns.
+
+For random effects, the equivalent regression uses
+the quasi-demeaned response and regression design.
+
+The equivalent regression is used exclusively for
+covariance estimation. Its coefficients, rank, and
+residuals are checked for consistency with the
+original EconR estimation results.
+
+CR2 uses an identity working-variance target in the
+equivalent regression, including weighted fixed-effect
+models. Observation weights are not assumed to be
+inverse-variance weights for this adjustment.
+
+CR3 requires nonsingular cluster adjustment matrices.
+Specifications in which deleting a cluster causes
+the full regression to lose rank are rejected.
+
+Consequently, CR3 is generally unavailable when
+fixed-effect groups are fully nested within clusters.
+CR2 remains available for compatible nested specifications.
+
+CR2 and CR3 use dense reference regression and cluster
+adjustment calculations. Computational guards currently
+limit the design size, cluster-level parameter matrix
+sizes, combined cluster adjustment matrix sizes,
+and reconstructed fixed-effect indicator size to
+five million elements for each checked quantity.
+
+These limits do not represent a bound on total memory
+consumption. Large high-dimensional fixed-effect models
+may require other supported covariance estimators.
+
+\strong{Stata-Style Clustered Covariance}
+
+The stata covariance estimator uses a cluster-count
+and residual-degrees-of-freedom correction of the
+same algebraic form as CR1S.
+
+For fixed effects, the correction parameter count
+excludes the rank contributed by fixed-effect
+dimensions that are fully nested within clusters.
+
+A fixed-effect dimension is considered nested when
+every group in that dimension belongs to exactly one
+cluster among positive-weight observations.
+
+The nonnested absorbed rank is calculated as the
+difference between the rank of the complete fixed-effect
+indicator space and the rank of the nested fixed-effect
+indicator space.
+
+Partially nested grouping dimensions are treated as
+nonnested.
+
+For random effects, the correction uses the rank of
+the quasi-demeaned regression design.
+
+The stata covariance estimator follows EconR's
+rank-based nesting-adjusted convention for fixed effects.
+Its finite-sample correction may differ from that used
+by particular Stata commands or other software packages.
+
+\strong{Cluster and Sample Requirements}
+
+Cluster identifiers need not coincide with the
+fixed-effect or random-effect grouping variables.
+For random effects, clustering should reflect the
+dependence structure of the transformed regression.
+
+Cluster identifiers are aligned with the estimation
+sample. Missing cluster identifiers in that sample
+are not permitted.
+
+Cluster-robust covariance estimation requires at least
+two clusters containing positive-weight observations.
+
+Random-effects robust covariance estimators use the
+quasi-demeaned regression design and transformed
+regression residuals, conditional on the estimated
+variance components.
+
+Observations with zero weights are excluded from
+robust covariance calculations, cluster counts,
+and cluster-nesting calculations.
+
+\strong{Fitted Values and Residuals}
+
+Fitted values and residuals correspond to the estimation
+sample.
+
+Fixed-effects fitted values include the estimated
+contributions of the absorbed grouping variables.
+
+Random-effects fitted values and residuals are marginal
+by default. Conditional fitted values and residuals,
+transformed regression residuals, estimated variance
+components, and empirical best linear unbiased predictions
+of group random effects are also stored in the model object.
+
+\strong{Predictions}
+
+Point predictions for linear fixed-effects and
+random-effects models are available through the
+standard predict method.
+
+Prediction model matrices preserve the stored model
+terms, factor levels, and contrasts, including
+training-dependent formula transformations.
+
+\strong{Fixed-Effects Predictions}
+
+Fixed-effects predictions include the contributions
+of estimable regression slopes, estimated fixed
+effects, and formula offsets.
+
+In-sample predictions correspond to the retained
+estimation sample. Out-of-sample predictions can be
+calculated for new observations with identified
+predictor and fixed-effect combinations.
+
+Prediction data must contain the variables required
+by the regression formula and the specified
+fixed-effect grouping dimensions.
+
+Previously unseen fixed-effect levels return NA
+predictions by default and can alternatively be
+rejected explicitly.
+
+Prediction identification is evaluated using the
+complete estimation design, including the original
+regressors and fixed-effect indicator space.
+
+This prevents unidentified predictions involving
+disconnected grouping structures, inconsistent
+nested grouping combinations, absorbed regressors,
+or collinear regression coefficients.
+
+Fully identified fixed-effect specifications use
+a fast prediction pathway without reconstructing
+the complete fixed-effect indicator design.
+
+Other specifications use a row-space projection
+with a dense allocation limit of five million
+elements for each checked design matrix.
+
+Zero-weight observations do not contribute to
+prediction identification.
+
+In-sample predictions for unidentified zero-weight
+observations may be reported as NA even when the
+corresponding stored fitted values are numeric.
+
+\strong{Random-Effects Predictions}
+
+Random-effects predictions are marginal by default,
+consistent with the fitted-value convention for
+random-effects models.
+
+Marginal predictions include the estimated regression
+coefficients and formula offsets, but exclude the
+group-specific random-effect contribution.
+
+Conditional predictions additionally include the
+stored empirical best linear unbiased predictions
+of group random effects and are requested using
+conditional = TRUE.
+
+Marginal predictions do not require the random-effect
+grouping variable unless it also enters the
+regression formula.
+
+Conditional predictions require the random-effect
+grouping variable in the prediction data.
+
+Previously unseen random-effect groups receive a
+zero random-effect contribution by default,
+corresponding to the assumed population expectation
+of the random effects.
+
+Alternatively, previously unseen random-effect groups
+can return NA predictions or produce an explicit error.
+
+Missing group identifiers are distinguished from
+previously unseen nonmissing identifiers.
+
+Random-effects predictions are calculated using the
+original-scale regression design rather than the
+quasi-demeaned estimation design.
+
+Random effects are not re-estimated or updated using
+the supplied prediction observations or their
+dependent-variable values.
+
+Random-effects prediction identification is evaluated
+using the row space of the original regression design.
+
+Full-rank random-effects specifications use a fast
+prediction pathway. Rank-deficient specifications use
+an orthogonal row-space projection with a dense
+allocation limit of five million elements for each
+checked design matrix.
+
+\strong{General Prediction Requirements}
+
+Missing and non-finite predictor values are retained
+as NA predictions when the prediction design can
+be constructed successfully. Prediction currently
+supports na.pass and na.fail.
+
+Formula transformations and ordinary regression
+factor levels remain subject to model-frame
+construction requirements.
+
+Point predictions do not depend on the covariance
+estimator selected during model estimation.
+
+\strong{Fixed-Effects Prediction Uncertainty}
+
+For linear fixed-effects models, prediction standard
+errors are available through se.fit = TRUE.
+Confidence intervals for the estimated conditional
+mean are requested using interval = "confidence".
+
+Prediction uncertainty incorporates the uncertainty
+of estimable regression coefficients, estimated fixed
+effects, and their covariance. The complete estimation
+design is reconstructed and reduced to a full-rank
+representation using a weighted QR decomposition.
+
+Confidence intervals use the covariance estimator
+selected during estimation. Classical and
+heteroskedasticity-robust intervals use residual
+degrees of freedom. Cluster-robust intervals use
+the number of positive-weight clusters minus one,
+except for CR2, which uses prediction-specific
+degrees of freedom from the HTZ approximation.
+
+Cluster-robust prediction uncertainty remains subject
+to cluster-level identification and replication
+requirements. Degenerate cluster variances do not
+necessarily indicate an absence of sampling uncertainty.
+
+Prediction intervals for independent future
+observations are requested using interval = "prediction"
+and require classical covariance. They account for
+both conditional-mean uncertainty and future
+observation variance under the classical model.
+
+The confidence or prediction interval level is
+controlled by level, which defaults to 0.95.
+Optional positive future-observation precision weights
+can be supplied through pred.weights. Future weights
+default to one and do not automatically inherit
+the original estimation weights.
+
+Unavailable point predictions retain missing prediction
+standard errors and interval limits. The selected
+covariance estimator does not alter point predictions.
+
+Prediction uncertainty is subject to a dense matrix
+allocation limit of five million elements per checked
+design matrix and additional covariance allocation
+safeguards. High-dimensional fixed-effects point
+predictions remain available independently of this
+uncertainty calculation.
+
+Standard errors and intervals for marginal and
+conditional random-effects predictions are not
+currently implemented.
+
+\strong{Statistical Inference}
+
+Coefficient-level statistical inference is based on
+the covariance estimator selected during estimation.
+
+Standard errors are calculated from the diagonal
+elements of the selected covariance matrix.
+
+Classical and heteroskedasticity-robust coefficient
+inference uses Student's t distribution with residual
+degrees of freedom.
+
+For fixed effects, residual degrees of freedom
+account for the rank of the absorbed fixed effects
+and the estimable slope coefficients.
+
+For random effects, residual degrees of freedom
+account for the rank of the quasi-demeaned
+regression design.
+
+Cluster-robust coefficient inference uses Student's
+t distribution with the number of positive-weight
+clusters minus one degrees of freedom, except for CR2.
+
+CR2 uses coefficient-specific Satterthwaite degrees
+of freedom calculated using the equivalent full-rank
+regression and the clubSandwich package.
+
+Random-effects inference is conditional on the
+estimated variance components and quasi-demeaning
+parameters.
+
+Absorbed and collinear coefficients retain their
+original positions, with unavailable standard errors,
+test statistics, degrees of freedom, p-values, and
+confidence limits reported as NA.
+
+Coefficient confidence intervals are available through
+the standard confint method. Confidence levels and
+coefficient selections can be specified by the user.
+
+\strong{Joint Wald Inference}
+
+The internal joint inference framework supports
+individual and multiple coefficient restrictions,
+nonzero null hypotheses, and general linear
+coefficient restrictions.
+
+Classical joint inference uses an F-test based on
+residual degrees of freedom.
+
+Heteroskedasticity-robust joint inference uses
+covariance-based Wald F-tests with residual degrees
+of freedom.
+
+Cluster-robust joint inference uses Wald F-tests
+with the number of positive-weight clusters minus
+one denominator degrees of freedom, except for CR2.
+
+CR2 joint inference uses the HTZ approximation
+implemented by the clubSandwich package, with
+hypothesis-specific denominator degrees of freedom.
+
+The overall regression significance test excludes
+the intercept, absorbed fixed effects, and aliased
+coefficients.
+
+For fixed effects, the overall regression test
+evaluates the joint significance of estimable
+slope coefficients conditional on the absorbed
+fixed effects.
+
+Explicit hypothesis tests require linearly independent
+restrictions on estimable coefficients and a
+nonsingular, positive-definite hypothesis covariance
+matrix.
+
+Hypothesis covariance matrices are standardized
+before numerical rank validation to reduce
+sensitivity to differences in coefficient scales.
+
+Explicit invalid or unidentified hypotheses produce
+errors. If the overall regression significance test
+is unavailable, the internal model-test result
+reports missing test statistics and an explanatory
+reason without invalidating the fitted model.
+
+Models without estimable slope coefficients do not
+have an overall slope significance test.
 }

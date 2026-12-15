@@ -14247,17 +14247,17 @@ testthat::test_that(
         testthat::expect_error(
             predict(
                 fit,
-                se.fit = TRUE
+                se.fit = NA
             ),
-            "Additional prediction arguments"
+            "se.fit"
         )
 
         testthat::expect_error(
             predict(
                 fit,
-                interval = "confidence"
+                interval = "unsupported"
             ),
-            "Additional prediction arguments"
+            "arg"
         )
     }
 )
@@ -16770,7 +16770,7 @@ testthat::test_that(
                 fit,
                 se.fit = TRUE
             ),
-            "Additional prediction arguments"
+            "Random-effects prediction uncertainty"
         )
 
         testthat::expect_error(
@@ -16778,7 +16778,7 @@ testthat::test_that(
                 fit,
                 interval = "confidence"
             ),
-            "Additional prediction arguments"
+            "Random-effects prediction uncertainty"
         )
     }
 )
@@ -17058,6 +17058,1435 @@ testthat::test_that(
             predict(fit_re),
             fitted(fit_re),
             tolerance = 1e-10
+        )
+    }
+)
+
+
+###### 8.73. Fixed-Effects Prediction Standard Errors ####
+
+testthat::test_that(
+    "Classical FE prediction standard errors match lm",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat
+        )
+
+        actual = predict(
+            fit,
+            se.fit = TRUE
+        )
+
+        expected = stats::predict(
+            ref,
+            se.fit = TRUE
+        )
+
+        testthat::expect_equal(
+            unname(actual$fit),
+            unname(expected$fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(actual$se.fit),
+            unname(expected$se.fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            actual$df,
+            expected$df
+        )
+
+        testthat::expect_equal(
+            actual$residual.scale,
+            expected$residual.scale,
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.74. Weighted Multi-Way FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "Weighted multi-way FE uncertainty matches lm",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c(
+                "firm",
+                "year",
+                "employee"
+            ),
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 +
+                factor(firm) +
+                factor(year) +
+                factor(employee),
+            data = dat,
+            weights = w
+        )
+
+        new = dat[c(1L, 10L, 50L), ]
+
+        actual = predict(
+            fit,
+            newdata = new,
+            se.fit = TRUE,
+            interval = "confidence",
+            level = 0.90
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new,
+            se.fit = TRUE,
+            interval = "confidence",
+            level = 0.90
+        )
+
+        testthat::expect_equal(
+            unname(actual$fit),
+            unname(expected$fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(actual$se.fit),
+            unname(expected$se.fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            actual$df,
+            expected$df
+        )
+    }
+)
+
+
+###### 8.75. Classical FE Prediction Intervals ####
+
+testthat::test_that(
+    "FE prediction intervals incorporate future disturbances",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat
+        )
+
+        new = dat[c(1L, 20L, 90L), ]
+
+        actual = predict(
+            fit,
+            newdata = new,
+            interval = "prediction"
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new,
+            interval = "prediction"
+        )
+
+        confidence = predict(
+            fit,
+            newdata = new,
+            interval = "confidence"
+        )
+
+        testthat::expect_equal(
+            unname(actual),
+            unname(expected),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_true(
+            all(
+                actual[, "upr"] -
+                    actual[, "lwr"] >
+                    confidence[, "upr"] -
+                    confidence[, "lwr"]
+            )
+        )
+    }
+)
+
+
+###### 8.76. Weighted FE Prediction Intervals ####
+
+testthat::test_that(
+    "FE prediction intervals support explicit future weights",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        new = dat[c(1L, 20L, 50L), ]
+
+        future_weights = c(
+            0.5,
+            1,
+            2
+        )
+
+        actual = predict(
+            fit,
+            newdata = new,
+            se.fit = TRUE,
+            interval = "prediction",
+            pred.weights = future_weights
+        )
+
+        expected_margin = stats::qt(
+            0.975,
+            df = fit$df.residual
+        ) * sqrt(
+            actual$se.fit^2 +
+                fit$sigma^2 / future_weights
+        )
+
+        testthat::expect_equal(
+            unname(actual$fit[, "lwr"]),
+            unname(
+                actual$fit[, "fit"] -
+                    expected_margin
+            ),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(actual$fit[, "upr"]),
+            unname(
+                actual$fit[, "fit"] +
+                    expected_margin
+            ),
+            tolerance = 1e-10
+        )
+    }
+)
+
+
+###### 8.77. Heteroskedasticity-Robust FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE prediction standard errors match full-design HC covariance",
+    {
+
+        dat = make_fere_data()
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat,
+            weights = w
+        )
+
+        new = dat[c(1L, 20L, 50L), ]
+
+        Z_new = stats::model.matrix(
+            stats::delete.response(
+                stats::terms(ref)
+            ),
+            data = new,
+            contrasts.arg = ref$contrasts,
+            xlev = ref$xlevels
+        )
+
+        covariance_types = c(
+            "HC0",
+            "HC1",
+            "HC2",
+            "HC3",
+            "HC4",
+            "HC4m",
+            "HC5"
+        )
+
+        for (type in covariance_types) {
+
+            fit = econ_fere(
+                y ~ x1 + x2,
+                data = dat,
+                effects = "firm",
+                weights = w,
+                vcov = type
+            )
+
+            V = sandwich::vcovHC(
+                ref,
+                type = type
+            )
+
+            expected_se = sqrt(
+                rowSums(
+                    (Z_new %*% V) * Z_new
+                )
+            )
+
+            actual = predict(
+                fit,
+                newdata = new,
+                se.fit = TRUE,
+                interval = "confidence"
+            )
+
+            testthat::expect_equal(
+                unname(actual$se.fit),
+                unname(expected_se),
+                tolerance = 1e-8,
+                info = type
+            )
+
+            margin = stats::qt(
+                0.975,
+                df = stats::df.residual(ref)
+            ) * expected_se
+
+            testthat::expect_equal(
+                unname(actual$fit[, "lwr"]),
+                unname(
+                    predict(ref, newdata = new) -
+                        margin
+                ),
+                tolerance = 1e-8,
+                info = type
+            )
+
+            testthat::expect_error(
+                predict(
+                    fit,
+                    interval = "prediction"
+                ),
+                "classical covariance"
+            )
+        }
+    }
+)
+
+
+###### 8.78. Cluster-Robust FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE prediction standard errors match full cluster covariance",
+    {
+
+        dat = make_fere_data()
+
+        dat$cluster_id = interaction(
+            dat$firm,
+            dat$year,
+            drop = TRUE
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat,
+            weights = w
+        )
+
+        new = dat[c(1L, 20L, 50L), ]
+
+        Z_new = stats::model.matrix(
+            stats::delete.response(
+                stats::terms(ref)
+            ),
+            data = new,
+            contrasts.arg = ref$contrasts,
+            xlev = ref$xlevels
+        )
+
+        covariance_types = c(
+            "CR0",
+            "CR1",
+            "CR1p",
+            "CR1S",
+            "CR2",
+            "CR3",
+            "stata"
+        )
+
+        for (type in covariance_types) {
+
+            fit = econ_fere(
+                y ~ x1 + x2,
+                data = dat,
+                effects = "firm",
+                weights = w,
+                vcov = type,
+                cluster = cluster_id
+            )
+
+            reference_type = if (
+                type == "stata"
+            ) {
+                "CR1S"
+            } else {
+                type
+            }
+
+            V = clubSandwich::vcovCR(
+                obj = ref,
+                cluster = dat$cluster_id,
+                type = reference_type,
+                target = rep.int(
+                    1,
+                    nrow(dat)
+                ),
+                inverse_var = FALSE
+            )
+
+            expected_se = sqrt(
+                pmax(
+                    rowSums(
+                        (Z_new %*% V) * Z_new
+                    ),
+                    0
+                )
+            )
+
+            actual = predict(
+                fit,
+                newdata = new,
+                se.fit = TRUE,
+                interval = "confidence"
+            )
+
+            testthat::expect_equal(
+                unname(actual$se.fit),
+                unname(expected_se),
+                tolerance = 1e-8,
+                info = type
+            )
+
+            if (type == "CR2") {
+
+                expected_df = vapply(
+                    seq_len(nrow(Z_new)),
+                    function(i) {
+
+                        result = clubSandwich::Wald_test(
+                            obj = ref,
+                            constraints = Z_new[
+                                i,
+                                ,
+                                drop = FALSE
+                            ],
+                            vcov = V,
+                            test = "HTZ"
+                        )
+
+                        as.numeric(
+                            result$df_denom[1L]
+                        )
+                    },
+                    numeric(1)
+                )
+
+            } else {
+
+                expected_df = length(
+                    unique(dat$cluster_id)
+                ) - 1
+            }
+
+            testthat::expect_equal(
+                unname(as.numeric(actual$df)),
+                unname(as.numeric(expected_df)),
+                tolerance = 1e-7,
+                info = type
+            )
+
+            margin = stats::qt(
+                0.975,
+                df = expected_df
+            ) * expected_se
+
+            testthat::expect_equal(
+                unname(actual$fit[, "lwr"]),
+                unname(
+                    predict(ref, newdata = new) -
+                        margin
+                ),
+                tolerance = 1e-7,
+                info = type
+            )
+        }
+    }
+)
+
+
+###### 8.79. Missing and Unseen FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE uncertainty preserves unavailable prediction rows",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = data.frame(
+            firm = c(1L, 999L, NA_integer_, 2L),
+            x1 = c(0, 1, 2, NA_real_),
+            x2 = c(1, 0, 1, 2)
+        )
+
+        actual = predict(
+            fit,
+            newdata = new,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        testthat::expect_true(
+            is.finite(actual$se.fit[1L])
+        )
+
+        testthat::expect_true(
+            all(is.na(actual$se.fit[2:4]))
+        )
+
+        testthat::expect_true(
+            all(is.na(actual$fit[2:4, ]))
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                se.fit = TRUE,
+                new_levels = "error"
+            ),
+            "previously unseen"
+        )
+    }
+)
+
+
+###### 8.80. Rank-Deficient FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE prediction uncertainty is invariant to redundant regressors",
+    {
+
+        dat = make_fere_data()
+
+        dat$x3 = 2 * dat$x1
+
+        fit = econ_fere(
+            y ~ x1 + x2 + x3,
+            data = dat,
+            effects = "firm"
+        )
+
+        ref = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = dat[c(1L, 20L, 50L), ]
+
+        actual = predict(
+            fit,
+            newdata = new,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        expected = predict(
+            ref,
+            newdata = new,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        testthat::expect_equal(
+            actual$fit,
+            expected$fit,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            actual$se.fit,
+            expected$se.fit,
+            tolerance = 1e-8
+        )
+
+        new$x3[1L] = new$x3[1L] + 1
+
+        invalid = predict(
+            fit,
+            newdata = new,
+            se.fit = TRUE
+        )
+
+        testthat::expect_true(
+            is.na(invalid$fit[1L])
+        )
+
+        testthat::expect_true(
+            is.na(invalid$se.fit[1L])
+        )
+    }
+)
+
+
+###### 8.81. Invalid FE Prediction Uncertainty Options ####
+
+testthat::test_that(
+    "FE prediction uncertainty validates additional options",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        for (value in list(
+            NA,
+            NULL,
+            1,
+            "TRUE",
+            c(TRUE, FALSE)
+        )) {
+
+            testthat::expect_error(
+                predict(
+                    fit,
+                    se.fit = value
+                ),
+                "se.fit"
+            )
+        }
+
+        for (value in c(
+            NA,
+            Inf,
+            0,
+            1,
+            -0.5,
+            1.5
+        )) {
+
+            testthat::expect_error(
+                predict(
+                    fit,
+                    interval = "confidence",
+                    level = value
+                ),
+                "level"
+            )
+        }
+
+        for (value in c(
+            NA,
+            Inf,
+            0,
+            -1
+        )) {
+
+            testthat::expect_error(
+                predict(
+                    fit,
+                    interval = "prediction",
+                    pred.weights = value
+                ),
+                "pred.weights"
+            )
+        }
+
+        testthat::expect_error(
+            predict(
+                fit,
+                interval = "confidence",
+                pred.weights = 1
+            ),
+            "pred.weights"
+        )
+    }
+)
+
+
+###### 8.82. Point Prediction Compatibility ####
+
+testthat::test_that(
+    "Prediction uncertainty does not change FE point predictions",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        point = predict(fit)
+
+        uncertainty = predict(
+            fit,
+            se.fit = TRUE
+        )
+
+        confidence = predict(
+            fit,
+            interval = "confidence"
+        )
+
+        testthat::expect_equal(
+            point,
+            uncertainty$fit,
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            unname(point),
+            unname(confidence[, "fit"]),
+            tolerance = 1e-10
+        )
+
+        testthat::expect_equal(
+            point,
+            fitted(fit),
+            tolerance = 1e-10
+        )
+
+        fit_re = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            estimator = "re"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit_re,
+                se.fit = TRUE
+            ),
+            "Random-effects prediction uncertainty"
+        )
+    }
+)
+
+
+###### 8.83. Zero-Weight FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE prediction uncertainty excludes zero-weight observations from estimation",
+    {
+
+        dat = make_fere_data()
+
+        dat$w[c(1L, 5L, 20L)] = 0
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat[dat$w > 0, ],
+            weights = w
+        )
+
+        actual = predict(
+            fit,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = dat,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        testthat::expect_equal(
+            unname(actual$fit),
+            unname(expected$fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(actual$se.fit),
+            unname(expected$se.fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            actual$df,
+            expected$df
+        )
+
+        testthat::expect_true(
+            all(is.finite(
+                actual$se.fit[dat$w == 0]
+            ))
+        )
+
+        testthat::expect_equal(
+            actual,
+            predict(
+                fit,
+                newdata = dat,
+                se.fit = TRUE,
+                interval = "confidence"
+            ),
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.84. Unidentified Zero-Weight Prediction Uncertainty ####
+
+testthat::test_that(
+    "Unidentified zero-weight observations have missing uncertainty",
+    {
+
+        dat = make_fere_data()
+
+        dat$x_duplicate = 2 * dat$x1
+
+        dat$w[1L] = 0
+
+        dat$x_duplicate[1L] =
+            dat$x_duplicate[1L] + 1
+
+        fit = econ_fere(
+            y ~ x1 + x2 + x_duplicate,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        ref = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        actual = predict(
+            fit,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        expected = predict(
+            ref,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        testthat::expect_true(
+            all(is.na(actual$fit[1L, ]))
+        )
+
+        testthat::expect_true(
+            is.na(actual$se.fit[1L])
+        )
+
+        testthat::expect_equal(
+            actual$fit[-1L, ],
+            expected$fit[-1L, ],
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            actual$se.fit[-1L],
+            expected$se.fit[-1L],
+            tolerance = 1e-8
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                se.fit = TRUE,
+                nonestimable = "error"
+            ),
+            "not estimable"
+        )
+    }
+)
+
+
+###### 8.85. Disconnected FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE prediction uncertainty respects disconnected grouping structures",
+    {
+
+        dat = make_fere_data()
+
+        connected =
+            (dat$firm <= 6L & dat$year <= 2021L) |
+            (dat$firm > 6L & dat$year >= 2022L)
+
+        dat$w[!connected] = 0
+
+        dat$year_2021 = as.numeric(
+            dat$year == 2021L
+        )
+
+        dat$year_2023 = as.numeric(
+            dat$year == 2023L
+        )
+
+        dat$year_2024 = as.numeric(
+            dat$year == 2024L
+        )
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = c("firm", "year"),
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 +
+                factor(firm) +
+                year_2021 +
+                year_2023 +
+                year_2024,
+            data = dat[connected, ],
+            weights = w
+        )
+
+        actual = predict(
+            fit,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = dat[connected, ],
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        testthat::expect_equal(
+            unname(actual$fit[connected, ]),
+            unname(expected$fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(actual$se.fit[connected]),
+            unname(expected$se.fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_true(
+            all(is.na(actual$fit[!connected, ]))
+        )
+
+        testthat::expect_true(
+            all(is.na(actual$se.fit[!connected]))
+        )
+
+        testthat::expect_equal(
+            actual$df,
+            expected$df
+        )
+
+        testthat::expect_equal(
+            actual,
+            predict(
+                fit,
+                newdata = dat,
+                se.fit = TRUE,
+                interval = "confidence"
+            ),
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.86. Fixed-Effects-Only Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE-only models support classical and robust prediction uncertainty",
+    {
+
+        dat = make_fere_data()
+
+        ref = stats::lm(
+            y ~ factor(firm) + factor(year),
+            data = dat,
+            weights = w
+        )
+
+        new = dat[c(1L, 20L, 50L), ]
+
+        Z_new = stats::model.matrix(
+            stats::delete.response(
+                stats::terms(ref)
+            ),
+            data = new,
+            contrasts.arg = ref$contrasts,
+            xlev = ref$xlevels
+        )
+
+        for (type in c(
+            "classical",
+            "HC0",
+            "HC3"
+        )) {
+
+            fit = econ_fere(
+                y ~ 1,
+                data = dat,
+                effects = c("firm", "year"),
+                weights = w,
+                vcov = type
+            )
+
+            V = if (type == "classical") {
+
+                stats::vcov(ref)
+
+            } else {
+
+                sandwich::vcovHC(
+                    ref,
+                    type = type
+                )
+            }
+
+            expected_se = sqrt(
+                rowSums(
+                    (Z_new %*% V) * Z_new
+                )
+            )
+
+            actual = predict(
+                fit,
+                newdata = new,
+                se.fit = TRUE
+            )
+
+            testthat::expect_length(
+                coef(fit),
+                0L
+            )
+
+            testthat::expect_equal(
+                unname(actual$fit),
+                unname(predict(ref, newdata = new)),
+                tolerance = 1e-8,
+                info = type
+            )
+
+            testthat::expect_equal(
+                unname(actual$se.fit),
+                unname(expected_se),
+                tolerance = 1e-8,
+                info = type
+            )
+
+            testthat::expect_true(
+                all(actual$se.fit > 0)
+            )
+        }
+    }
+)
+
+
+###### 8.87. Nested Cluster FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE prediction uncertainty preserves nested cluster corrections",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm",
+            weights = w,
+            vcov = "stata",
+            cluster = firm
+        )
+
+        ref = stats::lm(
+            y ~ x1 + x2 + factor(firm),
+            data = dat,
+            weights = w
+        )
+
+        new = dat[c(1L, 20L, 50L), ]
+
+        Z_new = stats::model.matrix(
+            stats::delete.response(
+                stats::terms(ref)
+            ),
+            data = new,
+            contrasts.arg = ref$contrasts,
+            xlev = ref$xlevels
+        )
+
+        V_CR0 = clubSandwich::vcovCR(
+            obj = ref,
+            cluster = dat$firm,
+            type = "CR0",
+            target = rep.int(
+                1,
+                nrow(dat)
+            ),
+            inverse_var = FALSE
+        )
+
+        N = nrow(dat)
+
+        G = length(
+            unique(dat$firm)
+        )
+
+        K = 2L
+
+        correction =
+            (G / (G - 1)) *
+            ((N - 1) / (N - K))
+
+        V = correction * V_CR0
+
+        expected_se = sqrt(
+            pmax(
+                rowSums(
+                    (Z_new %*% V) * Z_new
+                ),
+                0
+            )
+        )
+
+        actual = predict(
+            fit,
+            newdata = new,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        margin = stats::qt(
+            0.975,
+            df = G - 1
+        ) * expected_se
+
+        testthat::expect_equal(
+            unname(actual$se.fit),
+            unname(expected_se),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            actual$df,
+            G - 1
+        )
+
+        testthat::expect_equal(
+            unname(actual$fit[, "lwr"]),
+            unname(
+                predict(ref, newdata = new) -
+                    margin
+            ),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(actual$fit[, "upr"]),
+            unname(
+                predict(ref, newdata = new) +
+                    margin
+            ),
+            tolerance = 1e-8
+        )
+    }
+)
+
+
+###### 8.88. Complex FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE uncertainty supports offsets, interactions and transformations",
+    {
+
+        dat = make_fere_data()
+
+        dat$z = factor(
+            rep(
+                c("A", "B"),
+                length.out = nrow(dat)
+            )
+        )
+
+        dat$o = seq(
+            0,
+            1,
+            length.out = nrow(dat)
+        )
+
+        fit = econ_fere(
+            y ~ x1 * z + I(x2^2) + offset(o),
+            data = dat,
+            effects = "firm",
+            weights = w
+        )
+
+        ref = stats::lm(
+            y ~ x1 * z + I(x2^2) +
+                offset(o) + factor(firm),
+            data = dat,
+            weights = w
+        )
+
+        new = dat[c(1L, 20L, 50L), ]
+
+        actual = predict(
+            fit,
+            newdata = new,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        expected = stats::predict(
+            ref,
+            newdata = new,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        testthat::expect_equal(
+            unname(actual$fit),
+            unname(expected$fit),
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            unname(actual$se.fit),
+            unname(expected$se.fit),
+            tolerance = 1e-8
+        )
+
+        new_changed = new
+
+        new_changed$o =
+            new_changed$o + 10
+
+        changed = predict(
+            fit,
+            newdata = new_changed,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        testthat::expect_equal(
+            changed$fit,
+            actual$fit + 10,
+            tolerance = 1e-8
+        )
+
+        testthat::expect_equal(
+            changed$se.fit,
+            actual$se.fit,
+            tolerance = 1e-10
+        )
+    }
+)
+
+
+###### 8.89. Empty and Invalid FE Prediction Uncertainty ####
+
+testthat::test_that(
+    "FE uncertainty preserves empty and invalid prediction dimensions",
+    {
+
+        dat = make_fere_data()
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        empty = dat[
+            integer(0),
+            ,
+            drop = FALSE
+        ]
+
+        actual_empty = predict(
+            fit,
+            newdata = empty,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        testthat::expect_equal(
+            dim(actual_empty$fit),
+            c(0L, 3L)
+        )
+
+        testthat::expect_length(
+            actual_empty$se.fit,
+            0L
+        )
+
+        testthat::expect_identical(
+            colnames(actual_empty$fit),
+            c("fit", "lwr", "upr")
+        )
+
+        invalid = data.frame(
+            firm = c(999L, NA_integer_, 1L),
+            x1 = c(0, 1, NA_real_),
+            x2 = c(1, 0, 2)
+        )
+
+        actual_invalid = predict(
+            fit,
+            newdata = invalid,
+            se.fit = TRUE,
+            interval = "confidence"
+        )
+
+        testthat::expect_equal(
+            dim(actual_invalid$fit),
+            c(3L, 3L)
+        )
+
+        testthat::expect_true(
+            all(is.na(actual_invalid$fit))
+        )
+
+        testthat::expect_true(
+            all(is.na(actual_invalid$se.fit))
+        )
+
+        testthat::expect_identical(
+            names(actual_invalid$se.fit),
+            row.names(invalid)
+        )
+    }
+)
+
+
+###### 8.90. FE Prediction Uncertainty Allocation Limit ####
+
+testthat::test_that(
+    "High-dimensional FE uncertainty enforces allocation safeguards",
+    {
+
+        set.seed(2026)
+
+        dat = data.frame(
+            firm = rep(
+                seq_len(1200L),
+                each = 5L
+            )
+        )
+
+        N = nrow(dat)
+
+        dat$x1 = rnorm(N)
+
+        dat$x2 = rnorm(N)
+
+        firm_effect = rnorm(1200L)
+
+        dat$y =
+            1 +
+            0.7 * dat$x1 -
+            0.3 * dat$x2 +
+            firm_effect[dat$firm] +
+            rnorm(N)
+
+        fit = econ_fere(
+            y ~ x1 + x2,
+            data = dat,
+            effects = "firm"
+        )
+
+        new = dat[
+            c(1L, 100L, 1000L),
+            ,
+            drop = FALSE
+        ]
+
+        testthat::expect_true(
+            all(is.finite(
+                predict(
+                    fit,
+                    newdata = new
+                )
+            ))
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                se.fit = TRUE
+            ),
+            "dense matrix size limit"
+        )
+
+        testthat::expect_error(
+            predict(
+                fit,
+                newdata = new,
+                interval = "confidence"
+            ),
+            "dense matrix size limit"
         )
     }
 )
