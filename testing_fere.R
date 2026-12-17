@@ -51,4 +51,3 @@ devtools::document()
 devtools::check()
 
 
-#testing
