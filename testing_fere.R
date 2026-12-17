@@ -49,3 +49,6 @@ devtools::test(filter = "fere")
 devtools::document()
 
 devtools::check()
+
+
+#testing
